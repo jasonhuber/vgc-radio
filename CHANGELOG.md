@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-22 — publish the pending work, refresh the H9 card
+
+- Hub: the TD-H9 card no longer says "two on order" / "pre-arrival build".
+- First commit of the southern Arizona block (`library-extra/`, ch 144-152),
+  the "+ adds to end of group" option and the OSM tile/Referer header fix.
+  All three were already live.
+- The 2026-10-05 settings readout goes live. It still needs a hardware check.
+
+## 2026-10-05 — radio settings readout
+
+Prompted by the N76 jumping from KG7SWK (440.375) to N7OKN (group slot 24,
+440.675) whenever N7OKN keyed up, with scan off and channel B set to something
+else.
+
+- **`READ_SETTINGS` (10) decoded, read-only.** New **Read radio settings**
+  button on the Radio link page. It shows channel A, channel B and the
+  **Digital Channel** as slot + name + frequency + RX tone, plus dual watch,
+  scan and squelch. Every other field is listed raw under a fold. Nothing
+  writes settings back.
+- **Digital Channel is now visible from the app.** The 2026-09-05 entry said
+  it wasn't. benlink's `auto_share_loc_ch` (0 = current, n = channel n-1) is
+  taken to be the radio's Digital Channel. That fits, but it has not been
+  checked against the radio's menu yet. The readout flags it when that
+  channel's speaker is audible, since it is a third background receiver.
+- The readout re-reads itself on `HT_SETTINGS_CHANGED`, so changing A/B or the
+  Digital Channel on the radio updates it live. It is cleared on disconnect.
+- `test-codec.mjs` gets 8 Settings assertions against bytes encoded by
+  benlink 0.1.1 itself (87 total).
+
 ## 2026-09-05 — the packet channel, and making it shut up
 
 Found in the field at Rolfe C. Hoyer CG near Greer, debugging why `N7WGP-9`

@@ -1,0 +1,10 @@
+Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity,RxDtcsCode,CrossMode,Mode,TStep,Skip,Power,Comment
+144,NH6BF ELG,448.5,-,5,Tone,91.5,91.5,023,NN,023,Tone->Tone,FM,5,,High,[TUCSON] Elgin
+145,N7GV VAIL,145.29,-,0.6,Tone,107.2,107.2,023,NN,023,Tone->Tone,FM,5,,High,[TUCSON] Vail
+146,WA7JBG RR,147.38,+,0.6,Tone,127.3,127.3,023,NN,023,Tone->Tone,FM,5,,High,[TUCSON] Rio Rico
+147,N7MDT RR,147.06,+,0.6,Tone,127.3,127.3,023,NN,023,Tone->Tone,FM,5,,High,[TUCSON] Rio Rico
+148,K7SPV BEN,145.37,-,0.6,Tone,131.8,131.8,023,NN,023,Tone->Tone,FM,5,,High,[TUCSON] Benson
+149,N0NBH SV,147.36,+,0.6,Tone,100.0,100.0,023,NN,023,Tone->Tone,FM,5,,High,[TUCSON] Sierra Vista
+150,W7SA TUC,147.34,+,0.6,Tone,179.9,179.9,023,NN,023,Tone->Tone,FM,5,,High,[TUCSON] Tucson
+151,W7AI TUC,146.62,-,0.6,Tone,156.7,156.7,023,NN,023,Tone->Tone,FM,5,,High,[TUCSON] Tucson
+152,AB7CQ TMB,146.92,-,0.6,Tone,123.0,123.0,023,NN,023,Tone->Tone,FM,5,,High,[TUCSON] Tombstone

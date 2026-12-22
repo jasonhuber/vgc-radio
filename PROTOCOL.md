@@ -223,6 +223,34 @@ now fragments outgoing raw payloads at 40 data bytes, keeps exactly one fragment
 in flight until its acknowledgement arrives, and reassembles sequential incoming
 fragments. AX.25/APRS construction and parsing are deliberately a separate layer.
 
+## `Settings` — READ_SETTINGS (10), 160 bits / 20 bytes
+
+From benlink `settings.py`. The app reads this; it never writes it.
+
+| Bits | Field |
+|---|---|
+| 4 / 4 | `channel_a_lower` / `channel_b_lower` |
+| 1, 1 | `scan`, `aghfp_call_mode` |
+| 2 | `double_channel` (dual watch: 0 off, 1 A, 2 B) |
+| 4 | `squelch_level` |
+| 1 ×4 | `tail_elim`, `auto_relay_en`, `auto_power_on`, `keep_aghfp_link` |
+| 3, 4, 5 | `mic_gain`, `tx_hold_time`, `tx_time_limit` |
+| 2, 3 | `local_speaker`, `bt_mic_gain` |
+| 1 ×3 | `adaptive_response`, `dis_tone`, `power_saving_mode` |
+| 3 | `auto_power_off` |
+| 5 | `auto_share_loc_ch` — 0 = current channel, n = channel n-1. Taken to be the radio's **Digital Channel** (unconfirmed) |
+| 2, 4, 6 | `hm_speaker`, `positioning_system`, `time_offset` |
+| 1 ×4 | `use_freq_range_2`, `ptt_lock`, `leading_sync_bit_en`, `pairing_at_power_on` |
+| 5, 2, 1 | `screen_timeout`, `vfo_x`, `imperial_unit` |
+| 4 / 4 | `channel_a_upper` / `channel_b_upper` — channel = `(upper << 4) \| lower` |
+| 2, 4 | `wx_mode`, `noaa_ch` |
+| 2, 2 | `vfo1_tx_power_x`, `vfo2_tx_power_x` (benlink spells the first `vfol_`) |
+| 1 ×3 | `dis_digital_mute`, `signaling_ecc_en`, `ch_data_lock` |
+| 3 | pad |
+| 32, 32 | `vfo1_mod_freq_x`, `vfo2_mod_freq_x` |
+
+Channel indexes are read as slots in the current group, like `Status.curr_ch_id`.
+
 ## `BSSSettings` — APRS config
 
 See `PLAN.md` item 1 for the full field table.

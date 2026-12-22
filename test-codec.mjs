@@ -14,7 +14,7 @@ const mod = await import("data:text/javascript," + encodeURIComponent(
   src + "\nexport { BitW, BitR, decodeRfCh, encodeRfCh, buildMessage, parseMessage," +
         " subAudioDecode, subAudioEncode, toneToText, toneFromText, powerFromCsv, CMD," +
         " decodeBssSettings, encodeBssSettings, BSS_BYTES, BSS_EXT_BYTES," +
-        " encodeTncFragment, decodeTncFragment };"
+        " encodeTncFragment, decodeTncFragment, decodeSettings, SETTINGS_BYTES };"
 ));
 
 let pass = 0, fail = 0;
@@ -166,6 +166,23 @@ const bssExtBytes = wbe.bytes();
 eq(bssExtBytes.length, mod.BSS_EXT_BYTES, "BssSettingsExt encodes to 50 bytes (400 bits)");
 const bssExtBack = mod.decodeBssSettings(new mod.BitR(bssExtBytes), true);
 eq(bssExtBack.bss_user_id_upper, bssExt.bss_user_id_upper, "BssSettingsExt field bss_user_id_upper");
+
+console.log("\n— Settings (read-only) —");
+// Reference bytes produced by benlink 0.1.1 Settings(...).to_bytes() with
+// channel_a = 1<<4|7, channel_b = 3, double_channel = 2, squelch 5,
+// auto_share_loc_ch = 12, vfo freqs 440375000 / 146520000.
+const setBytes = new Uint8Array("7365a931adcd4ed5ab10a7681a3f96d808bbb7c0".match(/../g).map(h => parseInt(h, 16)));
+eq(setBytes.length, mod.SETTINGS_BYTES, "Settings is 20 bytes (160 bits)");
+const sb = mod.decodeSettings(new mod.BitR(setBytes));
+eq([sb.channel_a, sb.channel_b], [23, 3], "Settings channel_a/b rejoin upper<<4|lower");
+eq([sb.scan, sb.double_channel, sb.squelch_level], [false, 2, 5], "Settings scan / dual watch / squelch");
+eq([sb.mic_gain, sb.tx_hold_time, sb.tx_time_limit, sb.screen_timeout, sb.time_offset],
+   [4, 9, 17, 21, 45], "Settings mid-record ints");
+eq([sb.ptt_lock, sb.ch_data_lock, sb.imperial_unit, sb.dis_digital_mute], [true, true, true, true],
+   "Settings late booleans");
+eq(sb.auto_share_loc_ch, 12, "Settings auto_share_loc_ch maps n -> n-1");
+eq([sb.wx_mode, sb.noaa_ch, sb.vfo1_tx_power_x, sb.vfo2_tx_power_x], [2, 9, 3, 1], "Settings wx/noaa/vfo power");
+eq([sb.vfo1_mod_freq_x, sb.vfo2_mod_freq_x], [440375000, 146520000], "Settings VFO frequencies (32-bit tail)");
 
 console.log(`\n${pass} passed, ${fail} failed\n`);
 process.exit(fail ? 1 : 0);

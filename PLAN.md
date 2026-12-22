@@ -43,7 +43,7 @@ read-only demo, while radio access and saved work remain behind sign-in.
 | `site.htaccess` | Root security/cache headers, deployed as `.htaccess` |
 | `og.png` | Social-preview image for the public landing page |
 | `build-library.mjs` | Master CSV → embedded channel library + site geocoding |
-| `test-codec.mjs` | 79 offline protocol assertions, extracted from the HTML |
+| `test-codec.mjs` | 87 offline protocol assertions, extracted from the HTML |
 | `PROTOCOL.md` | Wire protocol: framing, every bitfield, what is guessed |
 | `radios/` | Per-radio capacity, quirks, test status |
 | `public/` | Deploy output. **Generated — never edit** |
@@ -57,7 +57,7 @@ Master channel CSV lives **outside** this repo:
 ## 3. How to work on it
 
 ```bash
-node test-codec.mjs                 # 79 assertions — run before every deploy
+node test-codec.mjs                 # 87 assertions — run before every deploy
 node build-library.mjs              # summary + sanity checks, writes nothing
 node build-library.mjs --write      # regenerate the embedded library from the CSV
 ./deploy-n7wgp.sh                   # dry run
@@ -380,6 +380,9 @@ while TX/RX/squelch is active, and requires typing `TRANSMIT`. Missing:
 - Live confirmation of the maximum safe BLE fragment size on the VR-N76.
 
 ### 8.3 Radio settings page
+
+**Read side built 2026-10-05** (`readRadioSettings`, button on the Radio link
+page, decoder verified against benlink-encoded bytes). Write side still open.
 
 `READ_SETTINGS` (10) / `WRITE_SETTINGS` (11), decoded in benlink's
 `settings.py`. ~60 fields: squelch, mic gain, TX time limit, dual watch, power

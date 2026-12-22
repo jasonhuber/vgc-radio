@@ -9,7 +9,7 @@
    [TRAVEL] tags already in the CSV comments. [MUTE] in a comment sets the
    channel's mute bit, which silences speaker audio on that channel while
    the radio still receives and decodes on it.                             */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 
 const CSV = new URL("../03-Codeplugs/Current/MASTER-Channel-List-CORRECTED.csv", import.meta.url);
 const HTML = new URL("./vgc-programmer.html", import.meta.url);
@@ -27,6 +27,13 @@ function parseCsvLine(line) {
 }
 
 const lines = readFileSync(CSV, "utf8").split(/\r?\n/).filter(l => l.trim());
+/* Regional blocks that belong to this programmer only: library-extra/*.csv, same
+   columns as the master, appended after it. Kept out of the master so the UV-5R
+   page and the coverage dataset (which both read the master) are unaffected. */
+const EXTRA = new URL("./library-extra/", import.meta.url);
+for (const f of readdirSync(EXTRA).filter(f => f.endsWith(".csv")).sort())
+  readFileSync(new URL(f, EXTRA), "utf8").split(/\r?\n/).filter(l => l.trim()).slice(1)
+    .forEach(l => lines.push(l));
 const hdr = parseCsvLine(lines[0]).map(h => h.trim());
 const ix = {}; hdr.forEach((h, i) => ix[h] = i);
 
@@ -124,7 +131,17 @@ const SITES = {
   "cooley mtn":       [34.0600, -109.9000, "Cooley Mtn"],
   "concho":           [34.4747, -109.6103, "Concho"],
   "st johns":         [34.5780, -109.2980, "St Johns"],
-  "show low":         [34.2542, -110.0298, "Show Low"]
+  "show low":         [34.2542, -110.0298, "Show Low"],
+
+  /* Southern Arizona, added 2026-10-03. City centroids only, not the
+     mountaintop antennas. */
+  "elgin":        [31.6870, -110.5240, "Elgin"],
+  "vail":         [32.0340, -110.7120, "Vail"],
+  "rio rico":     [31.4770, -110.9880, "Rio Rico"],
+  "benson":       [31.9680, -110.2940, "Benson"],
+  "sierra vista": [31.5546, -110.3037, "Sierra Vista"],
+  "tucson":       [32.2226, -110.9747, "Tucson"],
+  "tombstone":    [31.7129, -110.0676, "Tombstone"]
 };
 
 const QTH = [33.250279, -111.882017];
@@ -164,6 +181,7 @@ function groupOf(id, rx, comment, name) {
   if (id >= 105 && id <= 126) return "gmrs";
   if (rx >= 430 && rx <= 440 && id >= 127) return "sat";
   if (/\[WHITEMTN/i.test(comment)) return "whitemtn";
+  if (/\[TUCSON/i.test(comment)) return "tucson";
   if (/\[TRAVEL/i.test(comment)) return "travel";
   const simplex = !/[+-]/.test((ix.Duplex != null ? "" : ""));   // resolved by caller
   return null;   // caller fills simplex vs metro
@@ -224,6 +242,7 @@ const GROUPS = {
   metro:   "Phoenix Metro",
   travel:  "Rim Country (travel)",
   whitemtn:"White Mountains (Greer)",
+  tucson:  "Sierra Vista / Tucson",
   gmrs:    "GMRS / FRS",
   sat:     "Satellite"
 };

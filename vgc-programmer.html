@@ -212,6 +212,10 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-radius:4px;padding
 #live .val{color:var(--ink);font-weight:650}
 #live .bar{width:74px;height:8px;border:1px solid var(--line);border-radius:4px;overflow:hidden}
 #live .bar i{display:block;height:100%;background:var(--ok)}
+#radioSettings{margin-top:11px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;
+  background:var(--sunk);overflow-x:auto}
+#radioSettings th{width:1%;color:var(--muted);font-weight:600}
+#radioSettings td{white-space:normal}
 #err{margin-top:11px;padding:11px 13px;border-radius:8px;font-size:13px;line-height:1.65;
   border:1px solid var(--err);color:var(--ink);
   background:color-mix(in srgb,var(--err) 11%,transparent)}
@@ -445,10 +449,12 @@ footer{padding:6px 18px 26px;text-align:center;font-size:12px;color:var(--muted)
       <button id="btnDisconnect" disabled>Disconnect</button>
       <button id="btnReadAll" disabled>Read radio → compare</button>
       <button id="btnProbe" disabled>Probe groups</button>
+      <button id="btnReadSettings" disabled>Read radio settings</button>
       <progress id="prog" class="hidden" max="100" value="0"></progress>
       <span id="devinfo" class="dim"></span>
     </div>
     <div id="live" class="hidden"></div>
+    <div id="radioSettings" class="hidden"></div>
     <div id="err" class="hidden"></div>
     <details class="note" open>
       <summary style="cursor:pointer;font-weight:650">First connection — do these in order</summary>
@@ -782,7 +788,10 @@ footer{padding:6px 18px 26px;text-align:center;font-size:12px;color:var(--muted)
     <div class="stats" id="stats"></div>
 
     <div class="row" style="margin:12px 0 10px">
-      <button id="btnAddShown">Add all shown → current group</button>
+      <button id="btnAddShown">Add all shown → end of current group</button>
+      <label class="row" style="gap:5px;font-size:12px;color:var(--muted)"
+        title="On: the + button puts a channel after the last used slot of the current group. Off: it goes in the slot you clicked.">
+        <input id="placeEnd" type="checkbox" checked style="width:auto"> + adds to end of group</label>
       <button id="btnCheckList">Check this list</button>
       <span style="flex:1"></span>
       <button id="btnExport">Export CSV</button>
@@ -1370,7 +1379,7 @@ const CH_I  = "00001102-d102-11e1-9b23-00025b00a5a5"; // indicate
 
 const GROUP_BASIC = 2;
 const CMD = { READ_STATUS:5, REGISTER_NOTIFICATION:6, EVENT_NOTIFICATION:9,
-              GET_DEV_INFO:4, READ_RF_CH:13, WRITE_RF_CH:14, GET_HT_STATUS:20,
+              GET_DEV_INFO:4, READ_SETTINGS:10, READ_RF_CH:13, WRITE_RF_CH:14, GET_HT_STATUS:20,
               HT_SEND_DATA:31, READ_BSS_SETTINGS:33, WRITE_BSS_SETTINGS:34,
               WRITE_REGION_NAME:59, SET_REGION:60, SET_APRS_PATH:71,
               GET_APRS_PATH:72, READ_REGION_NAME:73 };
@@ -1556,6 +1565,39 @@ function encodeBssSettings(s, w){
   w.str(s.aprs_symbol||"", 2);
   w.str((s.aprs_callsign||"").toUpperCase(), 6);
   if (s._extended) w.int(s.bss_user_id_upper||0, 32);
+}
+
+/* ---------- Settings: general radio settings, 20 bytes ----------
+   Field order and widths from benlink's settings.py (Settings bitfield).
+   Read-only here -- nothing encodes or writes these back. channel_a and
+   channel_b are split into a 4-bit lower part near the top and a 4-bit
+   upper part further down, the same split Status uses for curr_ch_id;
+   benlink rejoins them as (upper << 4) | lower.                        */
+const SETTINGS_BYTES = 20;
+const SETTINGS_FIELDS = [
+  ["channel_a_lower",4], ["channel_b_lower",4], ["scan",1], ["aghfp_call_mode",1],
+  ["double_channel",2], ["squelch_level",4], ["tail_elim",1], ["auto_relay_en",1],
+  ["auto_power_on",1], ["keep_aghfp_link",1], ["mic_gain",3], ["tx_hold_time",4],
+  ["tx_time_limit",5], ["local_speaker",2], ["bt_mic_gain",3], ["adaptive_response",1],
+  ["dis_tone",1], ["power_saving_mode",1], ["auto_power_off",3], ["auto_share_loc_ch",5],
+  ["hm_speaker",2], ["positioning_system",4], ["time_offset",6], ["use_freq_range_2",1],
+  ["ptt_lock",1], ["leading_sync_bit_en",1], ["pairing_at_power_on",1], ["screen_timeout",5],
+  ["vfo_x",2], ["imperial_unit",1], ["channel_a_upper",4], ["channel_b_upper",4],
+  ["wx_mode",2], ["noaa_ch",4], ["vfo1_tx_power_x",2], ["vfo2_tx_power_x",2],
+  ["dis_digital_mute",1], ["signaling_ecc_en",1], ["ch_data_lock",1], ["_pad",3],
+  ["vfo1_mod_freq_x",32], ["vfo2_mod_freq_x",32],
+];
+function decodeSettings(r){
+  const s = {};
+  for (const [name, w] of SETTINGS_FIELDS){
+    const v = r.int(w);
+    if (name !== "_pad") s[name] = w === 1 ? v === 1 : v;
+  }
+  s.channel_a = (s.channel_a_upper << 4) | s.channel_a_lower;
+  s.channel_b = (s.channel_b_upper << 4) | s.channel_b_lower;
+  // benlink LocChMap: 0 means "the current channel", n means channel n-1
+  s.auto_share_loc_ch = s.auto_share_loc_ch === 0 ? "current" : s.auto_share_loc_ch - 1;
+  return s;
 }
 
 /* ---------- TNC fragment ----------
@@ -1786,7 +1828,7 @@ async function resumeLink(){
 }
 
 function setConnectedUI(on){
-  ["btnDisconnect","btnReadAll","btnWriteOne","btnReadOne","btnProbe","btnReadBss","btnWriteBss",
+  ["btnDisconnect","btnReadAll","btnWriteOne","btnReadOne","btnProbe","btnReadSettings","btnReadBss","btnWriteBss",
    "btnReadGroupNames","btnRenameGroup","btnReadPath","btnWritePath","btnSendPacket"]
     .forEach(id => document.getElementById(id).disabled = !on);
   document.getElementById("btnConnect").disabled = on;
@@ -1806,6 +1848,7 @@ function onDropped(){
   radio.pending.forEach(p => p.reject(new Error("disconnected")));
   radio.pending.clear();
   stopLive();
+  radioSettings = null; renderRadioSettings();
   setConnectedUI(false);
 }
 async function disconnect(){
@@ -1863,7 +1906,11 @@ function handleEvent(m){
       }
       break;
     }
-    case EVENT.HT_SETTINGS_CHANGED: log("radio settings changed", "l-inf"); break;
+    case EVENT.HT_SETTINGS_CHANGED:
+      log("radio settings changed", "l-inf");
+      // keep an open readout current, e.g. when A/B is changed on the radio
+      if (radioSettings) readRadioSettings().catch(e=>log(e.message,"l-err"));
+      break;
     case EVENT.BSS_SETTINGS_CHANGED: log("APRS/BSS settings changed", "l-inf"); break;
     default: log(`event ${type}`, "l-inf");
   }
@@ -2176,6 +2223,83 @@ async function readBssSettings(){
       `format ${bssSettings.packet_format ? "APRS" : "BSS"}`, "l-rx");
   return bssSettings;
 }
+/* ---------- general radio settings: read-only readout ----------
+   The point is to see what the radio is really doing with channel A/B and
+   dual watch, which the screen does not always make obvious. channel_a/b
+   are treated as slot indexes in the current group -- the same scheme as
+   Status.curr_ch_id -- and each one is read back so its name shows. */
+let radioSettings = null;
+async function readRadioSettings(){
+  const m = await request(CMD.READ_SETTINGS, buildMessage(CMD.READ_SETTINGS));
+  const st = m.r.int(8);
+  if (st !== 0) throw new Error(`radio settings: ${REPLY_STATUS[st]||st}`);
+  if (m.r.remainingBits < SETTINGS_BYTES*8)
+    throw new Error(`radio settings: short reply (${m.r.remainingBits} bits)`);
+  const s = decodeSettings(m.r);
+  const slots = devInfo?.channel_count || 32;
+  const want = { a:s.channel_a, b:s.channel_b,
+                 dig: s.auto_share_loc_ch === "current" ? null : s.auto_share_loc_ch };
+  for (const [k, id] of Object.entries(want)){
+    s["ch_"+k] = null;
+    if (id != null && id < slots){
+      try { s["ch_"+k] = await readChannel(id); }
+      catch(e){ log(`settings: could not read channel ${k.toUpperCase()} (slot ${id+1}): ${e.message}`, "l-err"); }
+    }
+  }
+  try { await getHtStatus(); } catch(e){}
+  s.region = liveStatus?.region;
+  radioSettings = s;
+  renderRadioSettings();
+  log(`radio settings read — A = slot ${s.channel_a+1}${s.ch_a ? " "+s.ch_a.name : ""}, ` +
+      `B = slot ${s.channel_b+1}${s.ch_b ? " "+s.ch_b.name : ""}, ` +
+      `digital = ${s.auto_share_loc_ch === "current" ? "current" : "slot "+(s.auto_share_loc_ch+1)+(s.ch_dig ? " "+s.ch_dig.name : "")}, ` +
+      `dual watch ${["off","A","B","3"][s.double_channel]}, scan ${s.scan ? "on" : "off"}`, "l-rx");
+  return s;
+}
+function renderRadioSettings(){
+  const el = document.getElementById("radioSettings");
+  const s = radioSettings;
+  if (!s){ el.classList.add("hidden"); el.innerHTML = ""; return; }
+  el.classList.remove("hidden");
+  const chCell = (id, c) => {
+    let t = `slot <b>${id+1}</b>`;
+    if (c) t += ` — <b>${esc(c.name || "(empty)")}</b> ${c.rx_freq ? c.rx_freq.toFixed(4)+" MHz" : ""}` +
+                (c.rx_sub_audio ? ` · RX tone ${esc(toneToText(c.rx_sub_audio))}` : " · no RX tone") +
+                (c.scan ? "" : " · scan skip");
+    else if (id >= (devInfo?.channel_count || 32))
+      t += ` <span class="dim">(not a slot in this group — raw ${id})</span>`;
+    else t += ` <span class="dim">(could not read that slot — see the log)</span>`;
+    return t;
+  };
+  const dual = ["off", "on — A", "on — B", "3 (unknown)"][s.double_channel];
+  const yn = v => v ? "yes" : "no";
+  const head = [
+    ["Channel A (top)", chCell(s.channel_a, s.ch_a)],
+    ["Channel B", chCell(s.channel_b, s.ch_b)],
+    ["Digital Channel", s.auto_share_loc_ch === "current"
+       ? "follows the current channel"
+       : chCell(s.auto_share_loc_ch, s.ch_dig) + (s.ch_dig && !s.ch_dig.mute ? " · <b>speaker audible</b>" : "")],
+    ["Dual watch", esc(dual)],
+    ["Scan", s.scan ? "<b>on</b>" : "off"],
+    ["Squelch level", s.squelch_level],
+    ["Group (from status)", s.region != null ? s.region+1 : "—"],
+  ];
+  const skip = new Set(["channel_a_lower","channel_a_upper","channel_b_lower","channel_b_upper",
+                        "ch_a","ch_b","ch_dig","region"]);
+  const raw = Object.entries(s).filter(([k]) => !skip.has(k))
+    .map(([k,v]) => `<tr><td>${esc(k)}</td><td>${esc(typeof v === "boolean" ? yn(v) : v)}</td></tr>`).join("");
+  el.innerHTML =
+    `<table>${head.map(([k,v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("")}</table>` +
+    `<p class="note">Read-only. A and B are the two channels the radio is set to; with dual watch on, ` +
+    `it listens to both and jumps to whichever one has a signal. "A"/"B" after dual watch is the raw ` +
+    `mode value — what each one means on the VR-N76 is not confirmed yet. Digital Channel is ` +
+    `benlink's <code>auto_share_loc_ch</code> (the channel location sharing uses), taken to be the ` +
+    `radio's Menu → General Settings → Digital Mode → Digital Channel — not yet confirmed against ` +
+    `the radio's own menu. It is monitored in the background regardless of A and B.</p>` +
+    `<details class="note"><summary style="cursor:pointer">Every field, raw</summary>` +
+    `<table style="margin-top:6px">${raw}</table></details>`;
+}
+
 async function writeBssSettingsToRadio(){
   if (!bssSettings) throw new Error("read the current settings from the radio first");
   formToBss();
@@ -2278,7 +2402,7 @@ async function sendTncData(data, channelId=null){
 }
 
 /* ==LIBRARY-START== generated by build-library.mjs -- do not hand-edit */
-const LIB_GROUPS = {"simplex":"Simplex","metro":"Phoenix Metro","travel":"Rim Country (travel)","whitemtn":"White Mountains (Greer)","gmrs":"GMRS / FRS","sat":"Satellite"};
+const LIB_GROUPS = {"simplex":"Simplex","metro":"Phoenix Metro","travel":"Rim Country (travel)","whitemtn":"White Mountains (Greer)","tucson":"Sierra Vista / Tucson","gmrs":"GMRS / FRS","sat":"Satellite"};
 const LIBRARY = [
   {i:0,n:"2m Natl",r:146.52,g:"simplex"},
   {i:1,n:"2m Simp",r:146.4,g:"simplex"},
@@ -2420,7 +2544,16 @@ const LIBRARY = [
   {i:140,n:"GVK STJ",r:446.825,t:441.825,a:{c:94.8},g:"whitemtn",k:"St Johns",y:34.578,x:-109.298,m:"St Johns, Coronado plant D-STAR capable [WHITEMTN 39mi from Hoyer]"},
   {i:141,n:"AD7W PM",r:146.76,t:146.16,a:{c:162.2},g:"whitemtn",k:"Porter Mtn",y:34.2059,x:-109.9429,m:"Porter Mtn, Pinetop [WHITEMTN 30mi from Hoyer VERIFY OFFSET -0.6 vs -0.4]"},
   {i:142,n:"W7EH CM",r:147.38,t:147.98,a:{c:110.9},g:"whitemtn",k:"Cooley Mtn",y:34.06,x:-109.9,m:"Cooley Mtn, Kachina linked [WHITEMTN ~26mi from Hoyer coord unverified]"},
-  {i:143,n:"W7EH SL",r:449.15,t:444.15,a:{c:110.9},g:"whitemtn",k:"Show Low",y:34.2542,x:-110.0298,m:"Show Low, Kachina [WHITEMTN ~40mi from Hoyer unverified]"}
+  {i:143,n:"W7EH SL",r:449.15,t:444.15,a:{c:110.9},g:"whitemtn",k:"Show Low",y:34.2542,x:-110.0298,m:"Show Low, Kachina [WHITEMTN ~40mi from Hoyer unverified]"},
+  {i:144,n:"NH6BF ELG",r:448.5,t:443.5,a:{c:91.5},g:"tucson",k:"Elgin",y:31.687,x:-110.524,m:"[TUCSON] Elgin"},
+  {i:145,n:"N7GV VAIL",r:145.29,t:144.69,a:{c:107.2},g:"tucson",k:"Vail",y:32.034,x:-110.712,m:"[TUCSON] Vail"},
+  {i:146,n:"WA7JBG RR",r:147.38,t:147.98,a:{c:127.3},g:"tucson",k:"Rio Rico",y:31.477,x:-110.988,m:"[TUCSON] Rio Rico"},
+  {i:147,n:"N7MDT RR",r:147.06,t:147.66,a:{c:127.3},g:"tucson",k:"Rio Rico",y:31.477,x:-110.988,m:"[TUCSON] Rio Rico"},
+  {i:148,n:"K7SPV BEN",r:145.37,t:144.77,a:{c:131.8},g:"tucson",k:"Benson",y:31.968,x:-110.294,m:"[TUCSON] Benson"},
+  {i:149,n:"N0NBH SV",r:147.36,t:147.96,a:{c:100},g:"tucson",k:"Sierra Vista",y:31.5546,x:-110.3037,m:"[TUCSON] Sierra Vista"},
+  {i:150,n:"W7SA TUC",r:147.34,t:147.94,a:{c:179.9},g:"tucson",k:"Tucson",y:32.2226,x:-110.9747,m:"[TUCSON] Tucson"},
+  {i:151,n:"W7AI TUC",r:146.62,t:146.02,a:{c:156.7},g:"tucson",k:"Tucson",y:32.2226,x:-110.9747,m:"[TUCSON] Tucson"},
+  {i:152,n:"AB7CQ TMB",r:146.92,t:146.32,a:{c:123},g:"tucson",k:"Tombstone",y:31.7129,x:-110.0676,m:"[TUCSON] Tombstone"}
 ];
 /* ==LIBRARY-END== */
 
@@ -2476,7 +2609,20 @@ function loadLibrary(){
     const saved = localStorage.getItem(LS_KEY);
     if (saved){
       const arr = JSON.parse(saved);
-      if (Array.isArray(arr) && arr.length){ library = arr; log(`library restored from this browser (${arr.length} channels)`); return; }
+      if (Array.isArray(arr) && arr.length){
+        library = arr;
+        /* a library saved by an older build lacks channels added since: bring in
+           any built-in id the saved copy does not have, never overwriting edits */
+        const have = new Set(arr.map(c => c.channel_id));
+        const fresh = LIBRARY.filter(e => !have.has(e.i)).map(fromLib);
+        if (fresh.length){
+          library = arr.concat(fresh).sort((a,b) => a.channel_id - b.channel_id);
+          try { localStorage.setItem(LS_KEY, JSON.stringify(library)); } catch(e){}
+        }
+        log(`library restored from this browser (${arr.length} channels` +
+            (fresh.length ? `, +${fresh.length} new built-in` : "") + `)`);
+        return;
+      }
     }
   } catch(e){ /* fall through to built-in */ }
   library = LIBRARY.map(fromLib);
@@ -2827,8 +2973,23 @@ function sortGroup(){
   log(`group ${curGroup+1}: sorted by frequency`);
 }
 
+/* "Add to end": the first slot after the last used one, so a new channel never
+   lands in the middle of a plan or fills a gap you left on purpose. */
+let placeAtEnd = true;
+try { placeAtEnd = localStorage.getItem("vgc.placeAtEnd") !== "0"; } catch(e){}
+const endSlot = slots => slots.reduce((last, x, i) => x != null ? i : last, -1) + 1;
+
 function assignToTarget(channel_id){
   const slots = groupSlots(curGroup);
+  const c0 = libById(channel_id);
+  if (placeAtEnd){
+    if (slots.includes(channel_id)){
+      log(`group ${curGroup+1} already has ${c0 ? c0.name : channel_id}`, "l-inf"); return; }
+    const at = endSlot(slots);
+    if (at >= slots.length){
+      log(`group ${curGroup+1} is full (${slots.length} slots) — pick another group`, "l-err"); return; }
+    targetSlot = at;
+  }
   slots[targetSlot] = channel_id;
   const c = libById(channel_id);
   log(`group ${curGroup+1} slot ${targetSlot+1} ← ${c ? c.name : channel_id}`);
@@ -3881,7 +4042,7 @@ function renderRows(){
       ? `<span class="st extra">${planned.join(" ")}</span>`
       : '<span class="dim">—</span>';
     tr.innerHTML =
-      `<td class="plus"><button title="place in group ${curGroup+1}, slot ${targetSlot+1}">+</button></td>` +
+      `<td class="plus"><button title="${placeAtEnd ? `add to the end of group ${curGroup+1}` : `place in group ${curGroup+1}, slot ${targetSlot+1}`}">+</button></td>` +
       `<td class="num">${c.channel_id}</td>` +
       `<td>${c.name || '<span class="dim">(empty)</span>'}</td>` +
       `<td class="num">${fmtFreq(c.rx_freq)}</td>` +
@@ -4359,7 +4520,7 @@ function startDemo(){
   liveBattery={pct:82,v:7.72};
   showApp(); showView("start");
   setStatus("demo", "on"); renderLive(); renderRows(); renderLayout(); renderCoverage();
-  ["btnConnect","btnConnectAny","btnDisconnect","btnReadAll","btnStartRead","btnProbe","btnReadBss","btnWriteBss",
+  ["btnConnect","btnConnectAny","btnDisconnect","btnReadAll","btnStartRead","btnProbe","btnReadSettings","btnReadBss","btnWriteBss",
    "btnReadPath","btnWritePath","btnSendPacket","btnReadGroupNames","btnRenameGroup","btnRestoreGroup",
    "btnWriteLayout","btnWriteAllGroups","btnWriteOne","btnReadOne","btnCovStart","btnCovStop",
    "btnCovSync","btnCheckList","btnImport","btnReset","btnPrivacyHere","btnPrivacyRedact"].forEach(id=>{ const e=document.getElementById(id); if(e)e.disabled=true; });
@@ -4722,7 +4883,8 @@ document.getElementById("btnConnectAny").onclick = () => connect(true).catch(onC
 document.getElementById("btnDisconnect").onclick = disconnect;
 document.getElementById("btnReadAll").onclick = () => readAll().catch(e=>log(e.message,"l-err"));
 document.getElementById("btnProbe").onclick = () => probeRegions().catch(e=>log(e.message,"l-err"));
-document.getElementById("btnReadBss").onclick = () => readBssSettings().catch(e=>log(e.message,"l-err"));
+document.getElementById("btnReadSettings").onclick = () => readRadioSettings().catch(e=>log(e.message,"l-err"));
+document.getElementById("btnReadBss").onclick =() => readBssSettings().catch(e=>log(e.message,"l-err"));
 document.getElementById("btnWriteBss").onclick = () => {
   if (prompt("This writes every APRS/BSS field shown above.\n\nType WRITE APRS to continue:") !== "WRITE APRS") return;
   writeBssSettingsToRadio().catch(e=>log(e.message,"l-err"));
@@ -4854,8 +5016,28 @@ document.getElementById("slotCount").onchange = e => {
   targetSlot = Math.min(targetSlot, slotsOverride - 1);
   saveLayout(); renderLayout(); renderRows();
 };
-document.getElementById("btnAddShown").onclick = () =>
-  document.getElementById("btnFillGroup").click();
+document.getElementById("btnAddShown").onclick = () => {
+  const slots = groupSlots(curGroup);
+  const already = new Set(slotsUsed(slots));
+  let at = endSlot(slots), placed = 0;
+  for (const c of shown()){
+    if (already.has(c.channel_id)) continue;
+    if (at >= slots.length) break;
+    slots[at++] = c.channel_id; already.add(c.channel_id); placed++;
+  }
+  if (placed) targetSlot = Math.min(at, slots.length - 1);
+  saveLayout(); renderLayout(); renderRows();
+  const left = shown().filter(c => !already.has(c.channel_id)).length;
+  log(`added ${placed} channel(s) to the end of group ${curGroup+1}` +
+      (left > 0 ? ` — ${left} did not fit; put them in another group` : ""),
+      left > 0 ? "l-err" : "l-inf");
+};
+document.getElementById("placeEnd").checked = placeAtEnd;
+document.getElementById("placeEnd").onchange = e => {
+  placeAtEnd = e.target.checked;
+  try { localStorage.setItem("vgc.placeAtEnd", placeAtEnd ? "1" : "0"); } catch(err){}
+  renderRows();
+};
 document.getElementById("btnFillGroup").onclick = () => {
   const slots = groupSlots(curGroup);
   const already = new Set(slotsUsed(slots));
