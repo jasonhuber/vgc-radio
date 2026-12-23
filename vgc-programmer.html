@@ -721,6 +721,7 @@ footer{padding:6px 18px 26px;text-align:center;font-size:12px;color:var(--muted)
     <div class="row" style="margin-bottom:10px">
       <button id="btnReadGroupNames" disabled>Read group names from radio</button>
       <button id="btnRenameGroup" disabled>Rename this group…</button>
+      <button id="btnBackupAll" disabled>Back up all groups</button>
       <button id="btnRestoreGroup" class="danger" disabled>Restore last backup…</button>
       <button id="btnExportBackups">Download backups</button>
       <span class="dim" id="grpNameCur"></span>
@@ -943,7 +944,8 @@ footer{padding:6px 18px 26px;text-align:center;font-size:12px;color:var(--muted)
 
     <p><b>Writing is tested on the VR-N76 with firmware 0.9.3 only.</b> On any other model or
     firmware, including 0.9.6, this page asks before it writes anything. Reading always works
-    without asking, so read first and check that the channels look right.</p>
+    without asking, so read first and check that the channels look right. <b>Back up all groups</b>
+    saves every group in this browser and downloads a copy; do it before a firmware update.</p>
 
     <h3 id="g-groups">Groups and slots — what the numbers mean</h3>
     <p>The radio stores channels in <b>groups</b> (the manual calls them regions or zones) of
@@ -1832,7 +1834,7 @@ async function resumeLink(){
 
 function setConnectedUI(on){
   ["btnDisconnect","btnReadAll","btnWriteOne","btnReadOne","btnProbe","btnReadSettings","btnReadBss","btnWriteBss",
-   "btnReadGroupNames","btnRenameGroup","btnReadPath","btnWritePath","btnSendPacket"]
+   "btnReadGroupNames","btnRenameGroup","btnReadPath","btnWritePath","btnSendPacket","btnBackupAll"]
     .forEach(id => document.getElementById(id).disabled = !on);
   document.getElementById("btnConnect").disabled = on;
   const hc = document.getElementById("hdrConnect");
@@ -4261,7 +4263,7 @@ function loadRadioBackups(){
         radioBackups=Array.isArray(x)?x:[]; } catch(e){ radioBackups=[]; }
 }
 function saveRadioBackups(){
-  radioBackups = radioBackups.slice(-12);
+  radioBackups = radioBackups.slice(-24);   // a full backup plus write-time ones
   try { localStorage.setItem(LS_RADIO_BACKUPS, JSON.stringify(radioBackups)); } catch(e){}
   renderRestoreState();
 }
@@ -4277,19 +4279,63 @@ function confirmGroupDestination(g, verb="WRITE"){
   const token=`${verb} ${g+1}`;
   return prompt(`Radio group ${g+1} will be changed.\n\nType ${token} to continue:`) === token;
 }
-async function captureRadioGroup(g, reason="Before write"){
-  if (GROUPS()>1) await setRegion(g);
+/* Reads the group the radio is on now; the caller has already switched. */
+async function readGroupBackup(g, reason, slots, onSlot){
   const channels=[];
-  log(`backing up radio group ${g+1} before writing…`);
-  for (let i=0;i<SLOTS();i++) channels.push(await readChannel(i));
+  for (let i=0;i<slots;i++){ channels.push(await readChannel(i)); if (onSlot) onSlot(); }
   let name="", groupNameRead=false;
   try { name=await readRegionName(g); groupNameRead=true; } catch(e){}
-  const b={ version:1, id:Date.now(), time:new Date().toISOString(), reason,
-            device:radio.device?.name||"", firmware:devInfo?.soft_ver||null,
-            group:g, groupName:name, groupNameRead, channels };
+  return { version:1, id:Date.now(), time:new Date().toISOString(), reason,
+           device:radio.device?.name||"", firmware:devInfo?.soft_ver||null,
+           group:g, groupName:name, groupNameRead, channels };
+}
+async function captureRadioGroup(g, reason="Before write"){
+  if (GROUPS()>1) await setRegion(g);
+  log(`backing up radio group ${g+1} before writing…`);
+  const b=await readGroupBackup(g, reason, SLOTS());
   radioBackups.push(b); saveRadioBackups();
-  log(`backup saved — group ${g+1}, ${channels.length} slots`, "l-rx");
+  log(`backup saved — group ${g+1}, ${b.channels.length} slots`, "l-rx");
   return b;
+}
+/* Read-only full backup. Asks the radio for group after group until it says
+   there is no such group, because region_count has read low on this radio and
+   the on-page group count can be overridden. All or nothing: a partial set is
+   thrown away rather than saved as if it were complete. */
+let backingUp = false;
+async function backupAllGroups(){
+  if (backingUp) return null;
+  if (cov.sweep && cov.sweep.on) throw new Error("stop the coverage sweep first");
+  if (!devInfo) throw new Error("device info was not read — reconnect and try again");
+  const slots = devInfo.channel_count || SLOTS(), made = [];
+  const btn = document.getElementById("btnBackupAll"), prog = document.getElementById("prog");
+  backingUp = true; btn.disabled = true;
+  prog.classList.remove("hidden"); prog.max = slots * GROUPS(); prog.value = 0;
+  let home = null;
+  try {
+    home = (await getHtStatus()).region ?? null;
+    for (let g = 0; g < 64; g++){
+      try { await setRegion(g); }
+      catch(e){
+        if (g > 0 && radio.connected && /INVALID_PARAMETER/.test(e.message)) break;
+        throw e;
+      }
+      log(`backing up group ${g+1} — ${slots} slots…`);
+      made.push(await readGroupBackup(g, "Full backup", slots, () => prog.value++));
+    }
+  } finally {
+    if (radio.connected && home != null){
+      try { await setRegion(home); }
+      catch(e){ log(`could not return to group ${home+1}: ${e.message}`, "l-err"); }
+    }
+    backingUp = false; btn.disabled = !radio.connected; prog.classList.add("hidden");
+  }
+  radioBackups.push(...made); saveRadioBackups();
+  downloadBackups(made, "full_backup");
+  const used = made.reduce((n,b) => n + b.channels.filter(c => c.rx_freq > 0).length, 0);
+  log(`full backup done — ${made.length} groups, ${used} programmed channels`, "l-rx");
+  const unnamed = made.filter(b => !b.groupNameRead).map(b => b.group+1);
+  if (unnamed.length) log(`group name not read for ${unnamed.join(", ")}`, "l-err");
+  return made;
 }
 async function restoreRadioGroup(){
   const target=latestRadioBackup(curGroup);
@@ -4306,14 +4352,17 @@ async function restoreRadioGroup(){
   log(`restored group ${curGroup+1} from ${new Date(target.time).toLocaleString()} — ${ok} slots`, "l-rx");
   await readAll();
 }
+function downloadBackups(list, label){
+  const blob=new Blob([JSON.stringify({ exported:new Date().toISOString(), backups:list },null,2)],
+                      {type:"application/json"});
+  const a=document.createElement("a"), url=URL.createObjectURL(blob); a.href=url;
+  a.download=`N7WGP_${label}_${new Date().toISOString().slice(0,10)}.json`;
+  a.click(); setTimeout(()=>URL.revokeObjectURL(url), 10000);
+  log(`downloaded ${list.length} group backup(s)`);
+}
 function exportRadioBackups(){
   if (!radioBackups.length){ log("no radio backups saved yet"); return; }
-  const blob=new Blob([JSON.stringify({ exported:new Date().toISOString(), backups:radioBackups },null,2)],
-                      {type:"application/json"});
-  const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
-  a.download=`N7WGP_radio_backups_${new Date().toISOString().slice(0,10)}.json`;
-  a.click(); URL.revokeObjectURL(a.href);
-  log(`downloaded ${radioBackups.length} radio backup(s)`);
+  downloadBackups(radioBackups, "radio_backups");
 }
 
 /* ---------- bulk radio ops ---------- */
@@ -5156,6 +5205,8 @@ document.getElementById("btnWriteAllGroups").onclick = async () => {
 };
 document.getElementById("btnRestoreGroup").onclick = () =>
   restoreRadioGroup().catch(e=>log("restore failed: "+e.message,"l-err"));
+document.getElementById("btnBackupAll").onclick = () =>
+  backupAllGroups().catch(e=>log(`full backup failed, nothing saved: ${e.message}`,"l-err"));
 document.getElementById("btnExportBackups").onclick = exportRadioBackups;
 
 function setMapMode(m){

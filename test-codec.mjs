@@ -254,5 +254,48 @@ console.log("\n— group switching —");
   eq(await fw(null, false), [0, 1, no], "device info never read -> asks");
 }
 
+console.log("\n— full backup —");
+{
+  const cut = (a, b) => { const i = html.indexOf(a); return html.slice(i, html.indexOf(b, i)); };
+  const code = src + cut("let gattChain =", "/* ---------- group (region) names") +
+    cut("const REGION_NAME_BYTES", "async function writeRegionName") +
+    cut("function decodeStatus(", "async function getBattery") +
+    cut("async function readChannel(", "async function writeChannel(") +
+    cut("/* Reads the group the radio is on now", "async function restoreRadioGroup(") + `
+    const showRaw = () => false, log = () => {}, renderLive = () => {}, covSample = () => {}, cov = {};
+    const document = { getElementById: () => ({ classList:{ add(){}, remove(){} } }) };
+    const GROUPS = () => 1, SLOTS = () => 4;      // deliberately too low
+    let radioBackups = [], saved = 0, downloaded = 0;
+    const saveRadioBackups = () => { saved = radioBackups.length; };
+    const downloadBackups = l => { downloaded = l.length; };
+    export async function full(failAt){
+      let region = 1, writes = 0; devInfo = { product_id:259, soft_ver:147, channel_count:4, region_count:1 };
+      globalThis.radio = { connected:true, pending:new Map(), chWrite:{ async writeValueWithResponse(b){
+        const cmd = ((b[2] & 0x7f) << 8) | b[3];
+        const reply = (...body) => setTimeout(() => { const p = radio.pending.get(cmd);
+          radio.pending.delete(cmd); p.resolve(parseMessage(new Uint8Array([0, 2, 0x80, cmd, ...body]))); }, 0);
+        if (cmd === CMD.SET_REGION){ if (b[4] < 6){ region = b[4]; reply(0); } else reply(5); }
+        else if (cmd === CMD.GET_HT_STATUS) reply(0, 0x84, 0x01, region >> 2, (region & 3) << 6);
+        else if (cmd === CMD.READ_REGION_NAME) reply(0, b[4], 71, 49 + b[4]);
+        else if (cmd === CMD.READ_RF_CH){
+          if (failAt === region) return reply(6);
+          const w = new BitW(); encodeRfCh({ ...decodeRfCh(new BitR(new Uint8Array(25))),
+            channel_id:b[4], rx_freq:146 + region, tx_freq:146 + region }, w);
+          reply(0, ...w.bytes());
+        } else { writes++; reply(0); }
+      } } };
+      let err = ""; try { await backupAllGroups(); } catch(e){ err = e.message; }
+      return { saved, downloaded, home:region, writes, err,
+               names: radioBackups.map(b => b.groupName).join(), freqs: radioBackups.map(b => b.channels[3].rx_freq).join() };
+    }`;
+  const { full } = await import("data:text/javascript," + encodeURIComponent(code));
+  const bad = await full(4);
+  eq([bad.saved, bad.downloaded, bad.home], [0, 0, 1], "a failed read saves nothing and returns to the first group");
+  const good = await full(-1);
+  eq([good.err, good.saved, good.downloaded], ["", 6, 6], "finds all 6 groups when the radio under-reports them");
+  eq([good.names, good.freqs], ["G1,G2,G3,G4,G5,G6", "146,147,148,149,150,151"], "each group holds its own name and channels");
+  eq([good.home, good.writes], [1, 0], "writes nothing and returns to the starting group");
+}
+
 console.log(`\n${pass} passed, ${fail} failed\n`);
 process.exit(fail ? 1 : 0);

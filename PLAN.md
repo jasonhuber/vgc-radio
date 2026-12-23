@@ -43,7 +43,7 @@ read-only demo, while radio access and saved work remain behind sign-in.
 | `site.htaccess` | Root security/cache headers, deployed as `.htaccess` |
 | `og.png` | Social-preview image for the public landing page |
 | `build-library.mjs` | Master CSV → embedded channel library + site geocoding |
-| `test-codec.mjs` | 101 offline protocol assertions, extracted from the HTML |
+| `test-codec.mjs` | 105 offline protocol assertions, extracted from the HTML |
 | `PROTOCOL.md` | Wire protocol: framing, every bitfield, what is guessed |
 | `radios/` | Per-radio capacity, quirks, test status |
 | `scan.py` | BLE scan probe, kept as evidence; blocked by macOS TCC |
@@ -56,7 +56,7 @@ Master channel CSV lives **outside** this repo:
 ## 3. How to work on it
 
 ```bash
-node test-codec.mjs                 # 101 assertions — run before every deploy
+node test-codec.mjs                 # 105 assertions — run before every deploy
 node build-library.mjs              # summary + sanity checks, writes nothing
 node build-library.mjs --write      # regenerate the embedded library from the CSV
 ../deploy-n7wgp-all.sh              # dry run
@@ -131,7 +131,7 @@ heading. Pages: `start`, `radio`, `channels`, `map`, `coverage`, `packet`,
 | `n7wgp.vrn76.layout.v1` | group/slot plan |
 | `n7wgp.vrn76.coverage.v2` | Sessions, rows, track, antenna/privacy preferences and pending deletes |
 | `n7wgp.vrn76.auth.v1` | `{token, user}` |
-| `n7wgp.vrn76.radio-backups.v1` | The latest 12 pre-write group backups |
+| `n7wgp.vrn76.radio-backups.v1` | The latest 24 group backups, pre-write and full |
 
 `coverage.v1` (a flat row array) migrates into one session automatically on
 first load. Do not remove that migration without a version bump.
@@ -333,7 +333,7 @@ The app now protects every group write in three ways:
    requires `WRITE ALL 1,2,…`.
 2. Before writing, the app switches to that group and reads every slot. A write
    is cancelled if the backup is incomplete.
-3. Backups are kept locally (latest 12), downloadable as JSON, and the most
+3. Backups are kept locally (latest 24), downloadable as JSON, and the most
    recent backup for a group can be restored after typing `RESTORE N`.
 
 Still worth recording during the next deliberate hardware session:

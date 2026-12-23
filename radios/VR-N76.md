@@ -29,9 +29,9 @@ digit per part, so 150 is 0.9.6. All writing has been tested on 147 only, and
 the programmer asks before writing to anything else.
 
 **0.9.6-2** came out in November 2026 (BTECH's UV-Pro changelog; Vero's own page
-could not be read). Before updating, back up every group. This programmer can
-only save a group just before writing to it, so it has no full backup yet. After
-updating, read everything and compare before the first write, then add the
+could not be read). Before updating, press **Back up all groups** and keep the
+downloaded file. It covers channels and group names, not radio or APRS settings.
+After updating, read everything and compare before the first write, then add the
 version to `TESTED_FIRMWARE` in `vgc-programmer.html`.
 
 ## Bluetooth

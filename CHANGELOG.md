@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-23 — Back up all groups
+
+- New **Back up all groups** button on the Radio layout panel. It reads every
+  channel and group name, saves them in the browser for Restore, and downloads
+  a JSON copy. It writes no channels and returns the radio to its group.
+- It asks for groups until the radio says there are no more, because
+  `region_count` has read 0 or 1 on this radio. If any read fails, nothing is
+  saved.
+- The browser keeps the latest 24 group backups instead of 12.
+- Not covered: radio settings, APRS settings, and restoring from a downloaded
+  file.
+- Four backup tests (105 total).
+
 ## 2026-12-23 — ask before writing to untested firmware
 
 - Every write (one slot, group, all groups, restore, rename, APRS settings,
