@@ -203,7 +203,9 @@ console.log("\n— group switching —");
     const GROUPS = () => 6, onRadio = new Map(), groupSlots = () => [1], libById = () => chan;
     const toRadio = c => c;
     let chan;
-    export async function trial(mode, start, target){
+    let asked = 0, answer = true; const confirm = () => { asked++; return answer; };
+    export async function trial(mode, start, target, fw = [259, 147], say = true){
+      devInfo = fw && { product_id:fw[0], soft_ver:fw[1] }; answer = say; asked = 0;
       chan = decodeRfCh(new BitR(new Uint8Array(25)));
       const sent = []; let region = start;
       globalThis.radio = { connected:true, pending:new Map(), chWrite:{ async writeValueWithResponse(b){
@@ -224,7 +226,7 @@ console.log("\n— group switching —");
         } else if (cmd === CMD.WRITE_RF_CH) reply(0, 0);
       } } };
       const r = await writeGroup(target, { confirmFirst:false, skipBackup:true, clearRest:false });
-      return { wrote: sent.filter(c => c === CMD.WRITE_RF_CH).length, why: r.aborted || "" };
+      return { wrote: sent.filter(c => c === CMD.WRITE_RF_CH).length, why: r.aborted || "", asked };
     }`;
   const { trial } = await import("data:text/javascript," + encodeURIComponent(code));
   const run = async (mode, start, target) => { const t = await trial(mode, start, target); return [t.wrote, t.why]; };
@@ -239,6 +241,17 @@ console.log("\n— group switching —");
   eq(await run("no-status", 1, 0), [0, F + "group 1 not confirmed: radio answered INVALID_PARAMETER, current group unknown"],
      "refused, status has no group field -> nothing written");
   eq(await run("drop", 1, 0), [0, F + "disconnected"], "link drops during the switch -> nothing written");
+
+  console.log("\n— firmware check —");
+  const fw = async (v, say) => { const t = await trial("ok", 1, 0, v, say); return [t.wrote, t.asked, t.why]; };
+  const no = "firmware not tested";
+  eq(await fw([259, 147], false), [1, 0, ""], "VR-N76 0.9.3 writes without asking");
+  eq(await fw([259, 150], false), [0, 1, no], "0.9.6 declined -> nothing written");
+  eq(await fw([259, 150], true),  [1, 1, ""], "0.9.6 accepted -> written");
+  eq(await fw([259, 150], false), [1, 0, ""], "accepted version is not asked about again");
+  eq(await fw([259, 151], false), [0, 1, no], "a different version asks again");
+  eq(await fw([258, 147], false), [0, 1, no], "same version on another model asks");
+  eq(await fw(null, false), [0, 1, no], "device info never read -> asks");
 }
 
 console.log(`\n${pass} passed, ${fail} failed\n`);

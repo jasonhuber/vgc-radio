@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-23 — ask before writing to untested firmware
+
+- Every write (one slot, group, all groups, restore, rename, APRS settings,
+  APRS path, coverage sweep) now asks first unless the radio is a VR-N76 on
+  firmware 0.9.3 (147), the only one writes were tested on. Firmware 0.9.6 is
+  out and unchecked. The answer lasts until the page is reloaded. Reading never
+  asks, and the sweep can always put its channel back.
+- The protocol log no longer says "radio moved to channel" when only the power
+  level changed. It says "selected or changed" and shows the power level.
+- Docs: satellite mode can be controlled by an app (`VR-N76.md` said not);
+  commands 35, 39 and 77 are listed with a pointer to HTCommander's notes.
+- Seven firmware-check tests (101 total).
+
 ## 2026-12-23 — retired deploy-n7wgp.sh
 
 - Removed `deploy-n7wgp.sh`. It published this page to the site root, which has

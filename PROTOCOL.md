@@ -66,7 +66,8 @@ benlink on the region/group commands.
 | 31 | `HT_SEND_DATA` (TNC transmit) | ✓ |
 | 32 | `SET_POSITION` | |
 | 33 / 34 | `READ`/`WRITE_BSS_SETTINGS` (APRS) | ✓ |
-| 39 | `READ_FREQ_RANGE` | |
+| 35 | `FREQ_MODE_SET_PAR` (satellite tuning) | documented by [HTCommander](https://github.com/Ylianst/HTCommander/blob/main/docs/blogs/radio-command-protocol.md); not implemented |
+| 39 | `READ_FREQ_RANGE` | documented by [HTCommander](https://github.com/Ylianst/HTCommander/blob/main/docs/blogs/radio-command-protocol.md), including which bands transmit; not implemented |
 | 41 | `STOP_RINGING` | |
 | 42 | `SET_TX_TIME_LIMIT` | |
 | 55 / 56 | `GET_PF` / `SET_PF` | ✓ |
@@ -78,6 +79,7 @@ benlink on the region/group commands.
 | 70 | `SET_TIME` | |
 | 71 / 72 | `SET`/`GET_APRS_PATH` | ✓ (HTCommander) — implemented; writes are read back |
 | 73 | `READ_REGION_NAME` | ✓ (HTCommander) — see below |
+| 77 | `SET_SATELLITE_INFO` (satellite display) | documented by [HTCommander](https://github.com/Ylianst/HTCommander/blob/main/docs/blogs/radio-command-protocol.md); not implemented |
 
 `ReplyStatus` (u8): `0 SUCCESS · 1 NOT_SUPPORTED · 2 NOT_AUTHENTICATED ·
 3 INSUFFICIENT_RESOURCES · 4 AUTHENTICATING · 5 INVALID_PARAMETER ·
@@ -291,7 +293,9 @@ Nothing in benlink or HTCommander starts or stops a scan. What exists is:
   Writable, and this app writes it.
 - `Status.is_scan` — read-only telemetry saying a sweep is running.
 - `EVENT.HT_CH_CHANGED` — pushes the new `RfCh` each time the radio lands on a
-  different channel, which is how you follow a scan in progress.
+  different channel, which is how you follow a scan in progress. HTCommander
+  found it is also pushed when only the power level changes, so an event alone
+  does not prove the channel moved.
 
 So a controller can observe a scan completely and start one not at all. The
 scan button is on the radio. An app-driven sweep would need a way to set the

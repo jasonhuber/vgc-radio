@@ -941,6 +941,10 @@ footer{padding:6px 18px 26px;text-align:center;font-size:12px;color:var(--muted)
     format back out. <b>Reset to built-in</b> throws your edits away and reloads the list this
     page shipped with.</p>
 
+    <p><b>Writing is tested on the VR-N76 with firmware 0.9.3 only.</b> On any other model or
+    firmware, including 0.9.6, this page asks before it writes anything. Reading always works
+    without asking, so read first and check that the channels look right.</p>
+
     <h3 id="g-groups">Groups and slots — what the numbers mean</h3>
     <p>The radio stores channels in <b>groups</b> (the manual calls them regions or zones) of
     <b>slots</b>. A VR-N76 is specified at 6 groups of 32, so 192 channels. The radio reports its
@@ -1883,7 +1887,10 @@ function handleEvent(m){
     }
     case EVENT.HT_CH_CHANGED: {
       const c = decodeRfCh(m.r);
-      log(`radio moved to channel ${c.channel_id+1}: ${c.name} ${c.rx_freq.toFixed(4)}`, "l-rx");
+      /* Also pushed when only the power level changes, so it does not prove
+         the radio moved to this channel. */
+      log(`channel ${c.channel_id+1} selected or changed: ${c.name} ${c.rx_freq.toFixed(4)} ` +
+          `(${c.tx_at_max_power ? "high" : c.tx_at_med_power ? "medium" : "low"} power)`, "l-rx");
       break;
     }
     case EVENT.DATA_RXD: {
@@ -1973,7 +1980,40 @@ async function getDevInfo(){
     (devInfo.support_dmr ? " · DMR" : "") + (devInfo.gmrs ? " · GMRS" : "");
   log(`device info OK — ${devInfo.region_count} groups × ${devInfo.channel_count} channels ` +
       `(${total} total), fw ${devInfo.soft_ver}`, "l-rx");
+  if (!firmwareTested())
+    log(`${firmwareName()} has not been tested with this page — reading is fine, ` +
+        `and you will be asked before anything is written`, "l-err");
   renderRows(); renderLayout();
+}
+
+/* ---------- firmware check ----------
+   Writes have only been exercised on one model and firmware. A newer firmware
+   may change a record layout, and a wrong layout still gets a success reply,
+   so say so before writing. The answer holds for that model + version until
+   the page is reloaded. Called where the operator starts a write, never inside
+   the low-level writers: the sweep must always be able to put its channel back. */
+const TESTED_FIRMWARE = [{ product_id:259, soft_ver:147 }];   // VR-N76, 0.9.3
+let firmwareAccepted = null;
+const firmwareTested = () => !!devInfo && TESTED_FIRMWARE.some(
+  t => t.product_id === devInfo.product_id && t.soft_ver === devInfo.soft_ver);
+/* soft_ver is one hex digit per part: 147 = 0x093 = 0.9.3, 150 = 0x096 = 0.9.6 */
+const firmwareVersion = v => `${(v>>8)&15}.${(v>>4)&15}.${v&15}`;
+const firmwareName = () => !devInfo ? "Unknown firmware"
+  : `Firmware ${firmwareVersion(devInfo.soft_ver)} (${devInfo.soft_ver}) on product ${devInfo.product_id}`;
+function firmwareOk(){
+  if (firmwareTested()) return true;
+  const key = devInfo ? `${devInfo.product_id}:${devInfo.soft_ver}` : "unknown";
+  if (firmwareAccepted === key) return true;
+  if (!confirm(`${firmwareName()} has not been tested with this page.\n\n` +
+               `Writing has only been checked on the VR-N76 with firmware 0.9.3 (147). On other ` +
+               `firmware a write could store wrong channel data or settings.\n\n` +
+               `Read the radio first and check that the channels look right.\n\nWrite anyway?`)){
+    log("write cancelled — firmware not tested", "l-err");
+    return false;
+  }
+  firmwareAccepted = key;
+  log(`writing allowed on untested firmware (${key})`, "l-inf");
+  return true;
 }
 
 /* SET_REGION (60): body is the 0-based group index, reply is one status byte.
@@ -3539,6 +3579,7 @@ async function sweepStart(){
   let st;
   try { st = await getHtStatus(); } catch(e){ log("sweep: no status — "+e.message, "l-err"); return; }
   const mins = Math.round(freqs.length*(dwell+250)/60000);
+  if (!firmwareOk()) return;
   if (!confirm(`Sweep ${freqs.length} frequencies (about ${mins} min)?\n\nThis rewrites group ${st.region+1} ` +
       `channel ${st.channel+1} — the one the radio is on now — over and over, then puts it back.`)) return;
   let orig;
@@ -4253,6 +4294,7 @@ async function captureRadioGroup(g, reason="Before write"){
 async function restoreRadioGroup(){
   const target=latestRadioBackup(curGroup);
   if (!target) throw new Error(`no saved backup for group ${curGroup+1}`);
+  if (!firmwareOk()) return;
   if (!confirmGroupDestination(curGroup,"RESTORE")) return;
   await captureRadioGroup(curGroup,"Before restore");
   if (GROUPS()>1) await setRegion(curGroup);
@@ -4364,6 +4406,7 @@ async function writeGroup(g, { confirmFirst = true, skipBackup = false, clearRes
   const work = items.concat(blanks).sort((a, b) => a.i - b.i);
   if (!work.length){ log(`group ${g+1} is empty — nothing to write`); return { ok:0, bad:0 }; }
 
+  if (!firmwareOk()) return { ok:0, bad:0, aborted:"firmware not tested" };
   if (confirmFirst && !confirmGroupDestination(g,"WRITE")) return { ok:0, bad:0 };
   if (confirmFirst && blanks.length &&
       !confirm(`Also clear ${blanks.length} slot(s) in group ${g+1} that your plan leaves empty?\n\n` +
@@ -4897,12 +4940,14 @@ document.getElementById("btnProbe").onclick = () => probeRegions().catch(e=>log(
 document.getElementById("btnReadSettings").onclick = () => readRadioSettings().catch(e=>log(e.message,"l-err"));
 document.getElementById("btnReadBss").onclick =() => readBssSettings().catch(e=>log(e.message,"l-err"));
 document.getElementById("btnWriteBss").onclick = () => {
+  if (!firmwareOk()) return;
   if (prompt("This writes every APRS/BSS field shown above.\n\nType WRITE APRS to continue:") !== "WRITE APRS") return;
   writeBssSettingsToRadio().catch(e=>log(e.message,"l-err"));
 };
 document.getElementById("btnReadPath").onclick = () =>
   readAprsPath().catch(e=>log(e.message,"l-err"));
 document.getElementById("btnWritePath").onclick = () => {
+  if (!firmwareOk()) return;
   if (prompt("This changes the radio's APRS digipeater path.\n\nType WRITE PATH to continue:") !== "WRITE PATH") return;
   writeAprsPath().catch(e=>log(e.message,"l-err"));
 };
@@ -4924,6 +4969,7 @@ document.getElementById("btnSendPacket").onclick = async () => {
 document.getElementById("btnReadGroupNames").onclick = () =>
   readAllRegionNames().catch(e=>log(e.message,"l-err"));
 document.getElementById("btnRenameGroup").onclick = async () => {
+  if (!firmwareOk()) return;
   const cur = regionNames[curGroup] || "";
   const name = prompt(`Name for group ${curGroup+1} (10 char max):`, cur);
   if (name == null) return;
@@ -4945,6 +4991,7 @@ document.getElementById("btnWriteOne").onclick = async () => {
   if (!Number.isInteger(slot) || slot < 0 || slot >= SLOTS()){
     log(`radio slot must be 0–${SLOTS()-1} for this radio`, "l-err"); return;
   }
+  if (!firmwareOk()) return;
   const token = `WRITE ${curGroup+1}:${slot+1}`;
   if (prompt(`Write "${c.name}" — RX ${c.rx_freq} / TX ${c.tx_freq} — to radio group ${curGroup+1}, slot ${slot+1}?\n\n` +
              `The group will be backed up first. Type ${token} to continue:`) !== token) return;
@@ -5089,6 +5136,7 @@ document.getElementById("btnWriteLayout").onclick = () =>
   writeGroup(curGroup).then(()=>readAll()).catch(e=>log(e.message,"l-err"));
 document.getElementById("btnWriteAllGroups").onclick = async () => {
   const gs = [...Array(GROUPS()).keys()].filter(g => anySlot(groupSlots(g)));
+  if (!firmwareOk()) return;
   const token=`WRITE ALL ${gs.map(g=>g+1).join(",")}`;
   if (prompt(`This will change radio groups ${gs.map(g=>g+1).join(", ")}. Each group will be backed up first.\n\n` +
              `Type ${token} to continue:`) !== token) return;

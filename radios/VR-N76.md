@@ -22,6 +22,18 @@ total 192, so the sources agree on capacity and disagree on arrangement.
 reading above. The app decodes the field with the same layout, so the cause is
 unknown; re-check it the next time the app connects.
 
+## Firmware
+
+This radio runs **0.9.3** (`soft_ver` 147, 2026-12-23). `soft_ver` is one hex
+digit per part, so 150 is 0.9.6. All writing has been tested on 147 only, and
+the programmer asks before writing to anything else.
+
+**0.9.6-2** came out in November 2026 (BTECH's UV-Pro changelog; Vero's own page
+could not be read). Before updating, back up every group. This programmer can
+only save a group just before writing to it, so it has no full backup yet. After
+updating, read everything and compare before the first write, then add the
+version to `TESTED_FIRMWARE` in `vgc-programmer.html`.
+
 ## Bluetooth
 
 - Address as a Classic device: `38:D2:00:00:F8:D9`, presents as **Headset**.
@@ -87,7 +99,9 @@ behind the prediction: [`../../Hoyer-Greer-Path-Analysis.md`](../../Hoyer-Greer-
 
 ## Other capabilities not yet exploited
 
-KISS TNC, APRS beaconing, satellite tracking with Doppler correction (built
-into the radio firmware, not controllable over this protocol). The satellite
+KISS TNC, APRS beaconing, satellite tracking with Doppler correction. An app
+can drive satellite mode with `SET_SATELLITE_INFO` (77) and `FREQ_MODE_SET_PAR`
+(35), documented by HTCommander and not implemented here. HTCommander found
+that retuning every second interrupts received Bluetooth audio. The satellite
 feature is the reason this radio is the right one for the campground work in
 `../00-README.md` — it just needs a directional antenna.

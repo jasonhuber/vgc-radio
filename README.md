@@ -19,7 +19,7 @@ Live at **<https://n7wgp.com/n76/>**. Built 2026-08-23 for N7WGP.
 | [`vgc-programmer.html`](vgc-programmer.html) | **The entire front end.** Source of truth |
 | [`radio-api/`](radio-api) | PHP + SQLite API: accounts, coverage sync, AI list review |
 | [`build-library.mjs`](build-library.mjs) | Master CSV → embedded channel library + site geocoding |
-| [`test-codec.mjs`](test-codec.mjs) | 94 offline protocol assertions |
+| [`test-codec.mjs`](test-codec.mjs) | 101 offline protocol assertions |
 | `../deploy-n7wgp-all.sh` | Publishes this page to `/n76/`, plus the hub and the other tools. Lives in the parent HamRadio repo |
 | `manifest.webmanifest`, `sw.js`, `radio-icon.svg` | Installable/offline app shell |
 | `site.htaccess` | Root security and cache headers, deployed as `.htaccess` |
@@ -94,7 +94,7 @@ connection failure. The browser delegates bonding to the OS, so the OS prompt
 ## Working on it
 
 ```bash
-node test-codec.mjs                 # 94 assertions, run before every deploy
+node test-codec.mjs                 # 101 assertions, run before every deploy
 node build-library.mjs              # summary + sanity checks, writes nothing
 node build-library.mjs --write      # regenerate the embedded library from the CSV
 ../deploy-n7wgp-all.sh              # dry run

@@ -43,7 +43,7 @@ read-only demo, while radio access and saved work remain behind sign-in.
 | `site.htaccess` | Root security/cache headers, deployed as `.htaccess` |
 | `og.png` | Social-preview image for the public landing page |
 | `build-library.mjs` | Master CSV → embedded channel library + site geocoding |
-| `test-codec.mjs` | 94 offline protocol assertions, extracted from the HTML |
+| `test-codec.mjs` | 101 offline protocol assertions, extracted from the HTML |
 | `PROTOCOL.md` | Wire protocol: framing, every bitfield, what is guessed |
 | `radios/` | Per-radio capacity, quirks, test status |
 | `scan.py` | BLE scan probe, kept as evidence; blocked by macOS TCC |
@@ -56,7 +56,7 @@ Master channel CSV lives **outside** this repo:
 ## 3. How to work on it
 
 ```bash
-node test-codec.mjs                 # 94 assertions — run before every deploy
+node test-codec.mjs                 # 101 assertions — run before every deploy
 node build-library.mjs              # summary + sanity checks, writes nothing
 node build-library.mjs --write      # regenerate the embedded library from the CSV
 ../deploy-n7wgp-all.sh              # dry run
