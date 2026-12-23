@@ -952,11 +952,10 @@ footer{padding:6px 18px 26px;text-align:center;font-size:12px;color:var(--muted)
     <div class="callout"><b>Every group and channel number shown here is 1-based</b>, matching what
     the radio's own screen displays. The protocol underneath is 0-based; the translation happens
     at the edge so you never have to think about it.</div>
-    <p><b>Group switching is the one thing still not confirmed on hardware.</b> The command that
-    selects a group returns nothing at all — no acknowledgement, no error — so a wrong value and
-    a working one look identical from here. <b>Probe groups</b> reads channel 1 out of each group
-    and tells you whether they differ. If every group comes back identical, group switching isn't
-    working and you should program one group at a time, switching groups on the radio itself.</p>
+    <p><b>Every group switch is checked with the radio.</b> The radio normally answers with a success
+    code. If it refuses or stays silent, this page asks which group it is on, and stops before
+    reading or writing unless it is the right one. <b>Probe groups</b> reads channel 1 out of each
+    group so you can see what each one holds.</p>
 
     <h3 id="g-coverage">The coverage log</h3>
     <p>This answers one question: <b>from where can I actually hit which machine?</b> It records a
@@ -1337,8 +1336,8 @@ footer{padding:6px 18px 26px;text-align:center;font-size:12px;color:var(--muted)
 
 <footer id="foot" class="hidden">
   Speaks the Benshi BLE protocol reverse-engineered by Kyle Husmann in
-  <a href="https://github.com/khusmann/benlink">benlink</a> (Apache-2.0), with group-name and
-  SET_REGION-reply details from <a href="https://github.com/Ylianst/HTCommander">HTCommander</a>
+  <a href="https://github.com/khusmann/benlink">benlink</a> (Apache-2.0), with group-name
+  details from <a href="https://github.com/Ylianst/HTCommander">HTCommander</a>
   (Apache-2.0).
   Radio control runs entirely in your browser — channels, groups and the CSV never leave
   this page. Your <b>coverage log is stored on the server against your account</b> so it
@@ -1954,16 +1953,6 @@ function request(command, bytes, timeoutMs=5000){
   });
 }
 
-/* A handful of commands (SET_REGION confirmed, per community protocol notes --
-   see setRegion() below) get no application-level reply at all. Waiting on
-   radio.pending for those just burns the 5s timeout every time. This sends
-   the frame and resolves once the BLE write itself is acknowledged. */
-function sendNoReply(bytes){
-  if (!radio.connected) return Promise.reject(new Error("not connected"));
-  if (showRaw()) log("TX " + hex(bytes), "l-tx");
-  return gattOp(() => radio.chWrite.writeValueWithResponse(bytes));
-}
-
 let devInfo = null;
 async function getDevInfo(){
   const m = await request(CMD.GET_DEV_INFO, buildMessage(CMD.GET_DEV_INFO, w => w.int(3,8)));
@@ -1987,32 +1976,46 @@ async function getDevInfo(){
   renderRows(); renderLayout();
 }
 
-/* SET_REGION is in the command table but benlink never decoded its body, so
-   the single-byte index is still an informed guess -- Probe groups below is
-   how you settle that. What IS now confirmed (community protocol notes,
-   github.com/Ylianst/HTCommander, docs/blogs/radio-command-protocol.md,
-   Apache-2.0): this command gets NO application-level reply at all, unlike
-   almost everything else in this file. Waiting on one, as earlier versions
-   of this page did, meant every group switch burned a 5s timeout and then
-   errored -- which would masquerade as "group switching doesn't work"
-   regardless of whether the index guess was even right. */
+/* SET_REGION (60): body is the 0-based group index, reply is one status byte.
+   Measured on a VR-N76 (fw 147, RFCOMM) 2026-12-23; see PROTOCOL.md.
+   HTCommander documents "no reply", which may hold for other firmware, so a
+   missing or non-success reply is not final: ask the radio which group it is
+   on. Resolves only when the radio is known to be on group n -- every caller
+   goes on to read or WRITE that group, so "probably switched" is a throw. */
+const SET_REGION_TIMEOUT_MS = 1500;
 async function setRegion(n){
-  await sendNoReply(buildMessage(CMD.SET_REGION, w => w.int(n,8)));
-  /* No reply means no confirmation the switch landed before the next command
-     goes out -- a short settle avoids racing a READ_RF_CH against it. */
-  await new Promise(r => setTimeout(r, 150));
+  let why;
+  try {
+    const m = await request(CMD.SET_REGION, buildMessage(CMD.SET_REGION, w => w.int(n,8)),
+                            SET_REGION_TIMEOUT_MS);
+    const st = m.r.int(8);
+    if (st === 0) return;
+    why = `radio answered ${REPLY_STATUS[st]||st}`;
+  } catch(e){
+    if (!radio.connected || !/^timeout/.test(e.message)) throw e;
+    why = "radio did not answer";
+  }
+  let on = null;
+  for (let i = 0; i < 3 && on !== n; i++){
+    if (i) await new Promise(r => setTimeout(r, 200));
+    /* can collide with the live-status poll ("already in flight") -- retry */
+    try { on = (await getHtStatus()).region ?? null; }
+    catch(e){ if (!radio.connected) throw e; }
+  }
+  if (on === n) return;
+  throw new Error(`group ${n+1} not confirmed: ${why}, ` +
+                  (on == null ? "current group unknown" : `still on group ${on+1}`));
 }
 
 /* ---------- group (region) names ----------
    READ_REGION_NAME (73) / WRITE_REGION_NAME (59): byte layout confirmed
-   against real hardware by the same source as the SET_REGION note above.
+   against real hardware by HTCommander.
    Read request is a single region-index byte; reply is
    [status, index, UTF-8 name...] with the name filling whatever remains of
    the frame (10 bytes null-padded on the radio side). Write payload is
-   [index] + name padded to 10 bytes; unlike SET_REGION this one DOES reply
-   with a normal status byte.
-   Independent of the SET_REGION question -- both commands take the region
-   index directly, no group switch required first.                        */
+   [index] + name padded to 10 bytes; the reply is a status byte.
+   Both commands take the region index directly, no group switch required
+   first.                                                                 */
 const REGION_NAME_BYTES = 10;
 let regionNames = [];
 async function readRegionName(g){
@@ -2069,7 +2072,8 @@ async function probeRegions(){
   else if (found.length > 1)
     log(`${found.length} groups accepted the command but all returned identical channel 0 — ` +
         `either they are all empty, or SET_REGION does not work the way this assumes.`, "l-err");
-  try { await setRegion(0); log("restored to group 1"); } catch(e){}
+  try { await setRegion(0); log("restored to group 1"); }
+  catch(e){ log(`could not return to group 1: ${e.message}`, "l-err"); }
   regionsProbed = found.length;
   renderRows();
 }
@@ -2207,8 +2211,8 @@ async function writeChannel(c){
 /* ---------- APRS / BSS settings panel ----------
    READ_BSS_SETTINGS request body is a literal 2 (u8), like GET_DEV_INFO's
    literal 3. WRITE_BSS_SETTINGS body is the bitfield with no request-side
-   prefix, mirroring WRITE_RF_CH. Fully decoded in benlink (unlike
-   SET_REGION), but never round-tripped against a real radio yet -- read
+   prefix, mirroring WRITE_RF_CH. Fully decoded in benlink,
+   but never round-tripped against a real radio yet -- read
    before you write so unedited fields survive unchanged.                */
 let bssSettings = null;
 async function readBssSettings(){
@@ -4286,7 +4290,7 @@ async function readAll(){
     if (groups > 1){
       try { await setRegion(g); }
       catch(e){
-        log(`cannot switch to group ${g+1} (${e.message}) — reading group 1 only`, "l-err");
+        log(`cannot switch to group ${g+1} (${e.message}) — read stopped`, "l-err");
         break;
       }
     }
@@ -4304,7 +4308,11 @@ async function readAll(){
           log(`group ${g+1} slot ${i+1}: ${e.message}`, "l-err");
           if (relinked || !(await resumeLink())){ linkLost = true; break; }
           relinked = true;
-          if (groups > 1){ try { await setRegion(g); } catch(_){} }
+          if (groups > 1){
+            /* wrong group here would file its channels under group g */
+            try { await setRegion(g); }
+            catch(e2){ log(e2.message, "l-err"); linkLost = true; break; }
+          }
           i--; continue;
         }
         if (!/NOT_SUPPORTED|INVALID_PARAMETER/.test(e.message))
@@ -4320,7 +4328,10 @@ async function readAll(){
     if (linkLost) break;
   }
 
-  if (groups > 1){ try { await setRegion(curGroup); } catch(e){} }
+  if (groups > 1 && radio.connected){
+    try { await setRegion(curGroup); }
+    catch(e){ log(`could not return to group ${curGroup+1}: ${e.message}`, "l-err"); }
+  }
   prog.classList.add("hidden");
   renderRows(); renderLayout();
   log(`read ${total} programmed channels across ${readGroups} group(s)` +

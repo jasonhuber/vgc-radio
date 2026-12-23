@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-23 — SET_REGION does reply (measured); group switches are now checked
+
+- Corrected `PROTOCOL.md` and `PLAN.md`, which said `SET_REGION` (60) gets no
+  reply. Measured on our VR-N76 (fw 147, RFCOMM): 4 of 4 sends answered
+  `00 02 80 3c 00`, and `curr_region` followed each. The 2026-08-24 entry below
+  is wrong on this; it came from HTCommander's docs.
+- The `u8` 0-based index is confirmed by the same test.
+- The radio reported `region_count` 6. `radios/VR-N76.md` had it as 0 or 1.
+- **`setRegion()` now confirms the switch.** It waits for the status byte. If
+  that is missing or not success, it reads `curr_region`, and throws unless the
+  radio is on the requested group. A group write therefore stops before
+  touching any channel when the switch fails.
+- **Read all** no longer files channels under the wrong group when the switch
+  back fails after a mid-read reconnect; it stops instead. Failed returns to
+  the original group are logged rather than swallowed.
+- In-app help no longer says group switching is unconfirmed.
+- Seven group-switch tests against a fake radio (94 total). Reply behaviour was
+  measured over RFCOMM; the new code has not been run over BLE yet.
+
 ## 2026-12-22 — publish the pending work, refresh the H9 card
 
 - Hub: the TD-H9 card no longer says "two on order" / "pre-arrival build".

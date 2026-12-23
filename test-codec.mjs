@@ -184,5 +184,62 @@ eq(sb.auto_share_loc_ch, 12, "Settings auto_share_loc_ch maps n -> n-1");
 eq([sb.wx_mode, sb.noaa_ch, sb.vfo1_tx_power_x, sb.vfo2_tx_power_x], [2, 9, 3, 1], "Settings wx/noaa/vfo power");
 eq([sb.vfo1_mod_freq_x, sb.vfo2_mod_freq_x], [440375000, 146520000], "Settings VFO frequencies (32-bit tail)");
 
+console.log("\n— group switching —");
+{
+  /* Runs the page's own request/setRegion/getHtStatus/writeGroup against a fake
+     radio. mode: ok | refuse | silent-moves | silent-stuck | same-refused |
+     no-status | drop */
+  const cut = (a, b) => {
+    const i = html.indexOf(a), j = html.indexOf(b, i);
+    if (i < 0 || j < 0) throw new Error(`could not locate ${a}`);
+    return html.slice(i, j);
+  };
+  const code = src + cut("let gattChain =", "/* ---------- group (region) names") +
+    cut("function decodeStatus(", "async function getBattery") +
+    cut("async function writeChannel(", "/* ----") +
+    cut("async function writeGroup(", "/* ====") + `
+    const showRaw = () => false, log = () => {}, renderLive = () => {}, covSample = () => {};
+    const document = { getElementById: () => ({ classList:{ add(){}, remove(){} } }) };
+    const GROUPS = () => 6, onRadio = new Map(), groupSlots = () => [1], libById = () => chan;
+    const toRadio = c => c;
+    let chan;
+    export async function trial(mode, start, target){
+      chan = decodeRfCh(new BitR(new Uint8Array(25)));
+      const sent = []; let region = start;
+      globalThis.radio = { connected:true, pending:new Map(), chWrite:{ async writeValueWithResponse(b){
+        const cmd = ((b[2] & 0x7f) << 8) | b[3]; sent.push(cmd);
+        const reply = (...body) => setTimeout(() => {
+          const p = radio.pending.get(cmd); if (!p) return;
+          radio.pending.delete(cmd); p.resolve(parseMessage(new Uint8Array([0, 2, 0x80, cmd, ...body])));
+        }, 1);
+        if (cmd === CMD.SET_REGION){
+          if (mode === "drop"){ radio.connected = false;
+            setTimeout(() => radio.pending.forEach(p => p.reject(new Error("disconnected"))), 1); return; }
+          if (mode === "ok" || mode === "silent-moves") region = b[4];
+          if (mode === "ok") reply(0);
+          if (mode === "refuse" || mode === "same-refused" || mode === "no-status") reply(5);
+        } else if (cmd === CMD.GET_HT_STATUS){
+          if (mode === "no-status") reply(0, 0x84, 0x01);
+          else reply(0, 0x84, 0x01, region >> 2, (region & 3) << 6);
+        } else if (cmd === CMD.WRITE_RF_CH) reply(0, 0);
+      } } };
+      const r = await writeGroup(target, { confirmFirst:false, skipBackup:true, clearRest:false });
+      return { wrote: sent.filter(c => c === CMD.WRITE_RF_CH).length, why: r.aborted || "" };
+    }`;
+  const { trial } = await import("data:text/javascript," + encodeURIComponent(code));
+  const run = async (mode, start, target) => { const t = await trial(mode, start, target); return [t.wrote, t.why]; };
+  const F = "group switch failed: ";
+  eq(await run("ok", 1, 0), [1, ""], "success reply -> group is written");
+  eq(await run("refuse", 1, 0), [0, F + "group 1 not confirmed: radio answered INVALID_PARAMETER, still on group 2"],
+     "refused switch -> nothing written");
+  eq(await run("same-refused", 2, 2), [1, ""], "non-success but already on that group -> written");
+  eq(await run("silent-moves", 1, 3), [1, ""], "no reply, status confirms the move -> written");
+  eq(await run("silent-stuck", 1, 0), [0, F + "group 1 not confirmed: radio did not answer, still on group 2"],
+     "no reply, radio did not move -> nothing written");
+  eq(await run("no-status", 1, 0), [0, F + "group 1 not confirmed: radio answered INVALID_PARAMETER, current group unknown"],
+     "refused, status has no group field -> nothing written");
+  eq(await run("drop", 1, 0), [0, F + "disconnected"], "link drops during the switch -> nothing written");
+}
+
 console.log(`\n${pass} passed, ${fail} failed\n`);
 process.exit(fail ? 1 : 0);

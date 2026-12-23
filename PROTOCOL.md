@@ -73,7 +73,7 @@ benlink on the region/group commands.
 | 57 | `RX_DATA` | |
 | 58 | `WRITE_REGION_CH` | |
 | 59 | `WRITE_REGION_NAME` | ✓ (HTCommander) — see below |
-| 60 | `SET_REGION` | index still **GUESS: u8**; **confirmed no reply at all** (HTCommander) |
+| 60 | `SET_REGION` | ✓ `region:u8`, 0-based; replies `reply_status:u8` — see below |
 | 67 / 68 | `SET_MSG` / `GET_MSG` | |
 | 70 | `SET_TIME` | |
 | 71 / 72 | `SET`/`GET_APRS_PATH` | ✓ (HTCommander) — implemented; writes are read back |
@@ -104,8 +104,8 @@ Request body is a literal `3` (u8). Reply is `reply_status:u8` then:
 | 4 | pad |
 
 Total capacity is `region_count × channel_count`. A VR-N76 is specced at
-6 × 32 = 192; the hardware here reports `channel_count: 32` correctly but an
-unreliable `region_count`.
+6 × 32 = 192; the hardware here reports `channel_count: 32` correctly.
+`region_count` read 6 on 2026-12-23 but 0 or 1 earlier, cause unknown.
 
 ## `RfCh` — a channel, 200 bits / 25 bytes
 
@@ -263,14 +263,18 @@ against real hardware (Apache-2.0). Region index is 0-based on the wire in
 all three commands, same as everywhere else in this protocol; this app's UI
 displays it as `index + 1` to match the radio's own screen (see `PLAN.md`).
 
-- **`SET_REGION` (60)** — request body `[region:u8]`. **Gets no reply at
-  all** — not even a status byte. Send it and move on; don't wait on a
-  reply or you'll eat the full request timeout every time. (This app did,
-  until 2026-08-24 — see `CHANGELOG.md`.) The index itself is still an
-  unconfirmed guess; `SET_REGION` not actually switching groups and
-  `SET_REGION` timing out because it was never going to reply are two
-  different failure modes that look identical from the log, which is worth
-  remembering if group switching still looks broken after the no-reply fix.
+- **`SET_REGION` (60)** — request body `[region:u8]`. **Replies with
+  `reply_status:u8`.** Measured 2026-12-23 on our VR-N76 (fw 147, RFCOMM):
+  four sends, four `00 02 80 3c 00` replies within 0.2 s, and `curr_region`
+  followed each one. Asking for the group it is already on also returns 0;
+  a group that does not exist (63) returns 5, `INVALID_PARAMETER`, and the
+  radio stays put. Not re-measured over BLE, the link this app uses;
+  benlink PR #28 decoded the same reply over BLE in July 2026.
+
+  HTCommander's docs say it gets no reply. That is wrong for this radio, and
+  this file repeated it until 2026-12-23. Other models and firmware are
+  untested, so use a timeout if you wait for the reply, and check
+  `curr_region` in `Status` to confirm the switch.
 - **`READ_REGION_NAME` (73)** — request body `[region:u8]`. Reply:
   `reply_status:u8, region:u8, name` — name is UTF-8, null-padded to 10
   bytes on the radio (same width as `RfCh.name`), consume whatever remains

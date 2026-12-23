@@ -43,7 +43,7 @@ read-only demo, while radio access and saved work remain behind sign-in.
 | `site.htaccess` | Root security/cache headers, deployed as `.htaccess` |
 | `og.png` | Social-preview image for the public landing page |
 | `build-library.mjs` | Master CSV → embedded channel library + site geocoding |
-| `test-codec.mjs` | 87 offline protocol assertions, extracted from the HTML |
+| `test-codec.mjs` | 94 offline protocol assertions, extracted from the HTML |
 | `PROTOCOL.md` | Wire protocol: framing, every bitfield, what is guessed |
 | `radios/` | Per-radio capacity, quirks, test status |
 | `public/` | Deploy output. **Generated — never edit** |
@@ -57,7 +57,7 @@ Master channel CSV lives **outside** this repo:
 ## 3. How to work on it
 
 ```bash
-node test-codec.mjs                 # 87 assertions — run before every deploy
+node test-codec.mjs                 # 94 assertions — run before every deploy
 node build-library.mjs              # summary + sanity checks, writes nothing
 node build-library.mjs --write      # regenerate the embedded library from the CSV
 ./deploy-n7wgp.sh                   # dry run
@@ -321,12 +321,12 @@ evidence is an accidental overwrite of the wrong region, which also exposed the
 real remaining problem: destination confirmation and recovery, not the command
 shape.
 
-`SET_REGION` (60) gets **no reply at all** — confirmed by HTCommander's
-hardware-tested notes. This app used to `await request(...)` like every other
-command, burning a silent 5-second timeout on *every* call including the first
-one inside "Probe groups". That is fixed (`sendNoReply()` plus a 150 ms
-settle). The owner now reports that multi-group operation works; the remaining
-job is to record the exact observed status values and firmware version.
+**`SET_REGION` (60) does reply**, with a status byte: measured 2026-12-23 on
+our VR-N76, fw 147, over RFCOMM (see `PROTOCOL.md`). Earlier versions of this
+file said it never replies. Since 2026-12-23 `setRegion()` waits for that
+status. If it is missing or not success, the app reads `curr_region` and stops
+unless the radio is on the requested group. The new code has not yet been run
+over BLE against a radio.
 
 The app now protects every group write in three ways:
 
@@ -489,8 +489,9 @@ and the decoder needs the variant; benlink switches on body length in
 
 ## 11. Things that have already bitten, so you do not repeat them
 
-- **`SET_REGION` waits forever.** It never replies. Fixed, but the same trap
-  exists for any other no-reply command.
+- **Someone else's docs are not a measurement.** We recorded "`SET_REGION`
+  never replies" as confirmed from HTCommander's notes. Our own radio replies
+  every time.
 - **`sustav.dev/v1/prompt` 404s.** It is `api.sustav.dev`.
 - **The proxy falls back silently.** An unknown provider is not an error. Always
   surface `source`.

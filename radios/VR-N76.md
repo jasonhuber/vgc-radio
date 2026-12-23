@@ -17,6 +17,11 @@ Some dealer pages also claim "12 channel banks" or "16 × 12". All variants
 total 192, so the sources agree on capacity and disagree on arrangement.
 32 slots per group is the figure measured over the wire, so trust that one.
 
+**2026-12-23:** over RFCOMM, fw 147, decoded with benlink, this radio reported
+`region_count` 6 and `channel_count` 32. That conflicts with the 0-or-1
+reading above. The app decodes the field with the same layout, so the cause is
+unknown; re-check it the next time the app connects.
+
 ## Bluetooth
 
 - Address as a Classic device: `38:D2:00:00:F8:D9`, presents as **Headset**.
