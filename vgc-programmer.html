@@ -724,6 +724,8 @@ footer{padding:6px 18px 26px;text-align:center;font-size:12px;color:var(--muted)
       <button id="btnBackupAll" disabled>Back up all groups</button>
       <button id="btnRestoreGroup" class="danger" disabled>Restore last backup…</button>
       <button id="btnExportBackups">Download backups</button>
+      <button id="btnLoadBackup">Load backup file…</button>
+      <input type="file" id="fileBackup" accept=".json,application/json" class="hidden">
       <span class="dim" id="grpNameCur"></span>
     </div>
     <div class="row" style="margin-bottom:10px;font-size:12px;color:var(--muted)">
@@ -766,8 +768,10 @@ footer{padding:6px 18px 26px;text-align:center;font-size:12px;color:var(--muted)
     in the protocol log and those slots keep what they had. Read the group first and only the
     slots the radio actually holds are touched.</p>
     <p class="note">Before a group write, the app reads and saves that radio group automatically.
-    Restoring the latest backup writes the exact saved channels back. You must type the destination
-    group number before either operation begins.</p>
+    Restoring writes the saved channels back, changes only the slots that differ, and reads each one
+    back to check it. <b>Load backup file</b> checks a downloaded backup and offers it for restore
+    one group at a time; loading writes nothing. You must type the destination group number before
+    any write or restore begins.</p>
     <p class="note"><b>Drag a slot onto another to move it</b> — within a group or across
     groups; the two swap, so dragging onto an empty slot moves and dragging onto a full one
     reorders. <b>Drag a row from the channel library</b> straight into a slot. Or click a slot to
@@ -945,7 +949,8 @@ footer{padding:6px 18px 26px;text-align:center;font-size:12px;color:var(--muted)
     <p><b>Writing is tested on the VR-N76 with firmware 0.9.3 only.</b> On any other model or
     firmware, including 0.9.6, this page asks before it writes anything. Reading always works
     without asking, so read first and check that the channels look right. <b>Back up all groups</b>
-    saves every group in this browser and downloads a copy; do it before a firmware update.</p>
+    saves every group in this browser and downloads a copy; do it before a firmware update.
+    <b>Load backup file</b> brings that copy back if this browser's data is lost.</p>
 
     <h3 id="g-groups">Groups and slots — what the numbers mean</h3>
     <p>The radio stores channels in <b>groups</b> (the manual calls them regions or zones) of
@@ -4268,12 +4273,17 @@ function saveRadioBackups(){
   renderRestoreState();
 }
 const latestRadioBackup = g => [...radioBackups].reverse().find(b => b.group===g) || null;
+/* Backups picked ahead of the browser's latest: loaded from a file, or part-way
+   through a restore. Held in memory only. */
+const restoreFrom = new Map();
+const restoreSource = g => restoreFrom.get(g) || latestRadioBackup(g);
 function renderRestoreState(){
   const b=document.getElementById("btnRestoreGroup");
   if (!b) return;
-  const last=latestRadioBackup(curGroup);
-  b.disabled = !radio.connected || !last;
-  b.textContent = last ? `Restore group ${curGroup+1} backup…` : "Restore last backup…";
+  const last=restoreSource(curGroup);
+  b.disabled = !radio.connected || !last || restoring;
+  b.textContent = !last ? "Restore last backup…"
+    : `Restore group ${curGroup+1} ${last.file ? "from file" : "backup"}…`;
 }
 function confirmGroupDestination(g, verb="WRITE"){
   const token=`${verb} ${g+1}`;
@@ -4286,7 +4296,7 @@ async function readGroupBackup(g, reason, slots, onSlot){
   let name="", groupNameRead=false;
   try { name=await readRegionName(g); groupNameRead=true; } catch(e){}
   return { version:1, id:Date.now(), time:new Date().toISOString(), reason,
-           device:radio.device?.name||"", firmware:devInfo?.soft_ver||null,
+           device:radio.device?.name||"", product:devInfo?.product_id ?? null, firmware:devInfo?.soft_ver||null,
            group:g, groupName:name, groupNameRead, channels };
 }
 async function captureRadioGroup(g, reason="Before write"){
@@ -4301,9 +4311,9 @@ async function captureRadioGroup(g, reason="Before write"){
    there is no such group, because region_count has read low on this radio and
    the on-page group count can be overridden. All or nothing: a partial set is
    thrown away rather than saved as if it were complete. */
-let backingUp = false;
+let backingUp = false, restoring = false;
 async function backupAllGroups(){
-  if (backingUp) return null;
+  if (backingUp || restoring) return null;
   if (cov.sweep && cov.sweep.on) throw new Error("stop the coverage sweep first");
   if (!devInfo) throw new Error("device info was not read — reconnect and try again");
   const slots = devInfo.channel_count || SLOTS(), made = [];
@@ -4337,20 +4347,111 @@ async function backupAllGroups(){
   if (unnamed.length) log(`group name not read for ${unnamed.join(", ")}`, "l-err");
   return made;
 }
+/* Restores only the slots that differ and reads each one back. One refused slot
+   does not stop the rest, because writing an empty slot has never been checked
+   on hardware. Until every slot matches, the same backup stays selected:
+   the "Before restore" copy taken here would otherwise become the latest one,
+   and a retry would put the half-restored group back. */
 async function restoreRadioGroup(){
-  const target=latestRadioBackup(curGroup);
-  if (!target) throw new Error(`no saved backup for group ${curGroup+1}`);
-  if (!firmwareOk()) return;
-  if (!confirmGroupDestination(curGroup,"RESTORE")) return;
-  await captureRadioGroup(curGroup,"Before restore");
-  if (GROUPS()>1) await setRegion(curGroup);
-  let ok=0;
-  for (const c of target.channels){ await writeChannel(c); ok++; }
-  if (target.groupNameRead){
-    try { await writeRegionName(curGroup,target.groupName); } catch(e){ log(e.message,"l-err"); }
-  }
-  log(`restored group ${curGroup+1} from ${new Date(target.time).toLocaleString()} — ${ok} slots`, "l-rx");
+  if (restoring || backingUp) return null;
+  const g = curGroup, target = restoreSource(g);
+  if (!target) throw new Error(`no saved backup for group ${g+1}`);
+  if (cov.sweep && cov.sweep.on) throw new Error("stop the coverage sweep first");
+  const count = devInfo?.channel_count || SLOTS();
+  if (target.channels.length > count)
+    throw new Error(`backup has ${target.channels.length} slots but this radio has ${count}`);
+  if (target.product != null && devInfo && target.product !== devInfo.product_id)
+    throw new Error(`backup is from product ${target.product}, this radio is product ${devInfo.product_id}`);
+  if (!firmwareOk()) return null;
+  const token = `RESTORE ${g+1}`, used = target.channels.filter(c => c.rx_freq > 0).length;
+  if (prompt(`Put this backup into radio group ${g+1}?\n\n` +
+             `From: ${target.file ? `file ${target.file}` : "this browser"}\n` +
+             `Saved: ${new Date(target.time).toLocaleString()} (${target.reason||"no reason recorded"})\n` +
+             `Radio: ${target.device||"not recorded"}, firmware ` +
+             `${target.firmware ? firmwareVersion(target.firmware) : "not recorded"}\n` +
+             `Group: ${target.groupName||"(no name)"}, ${used} programmed of ${target.channels.length} slots\n\n` +
+             `Slots that are empty in the backup will be emptied on the radio. ` +
+             `Type ${token} to continue:`) !== token) return null;
+  const btn = document.getElementById("btnRestoreGroup");
+  restoring = true; btn.disabled = true;
+  let ok = 0, same = 0; const bad = [];
+  try {
+    /* Always switch, even if the radio claims to have one group: that count has
+       read low, and this must not land in whichever group is selected now. */
+    await setRegion(g);
+    const before = await captureRadioGroup(g, "Before restore");
+    restoreFrom.set(g, target);
+    await setRegion(g);
+    for (let i = 0; i < target.channels.length; i++){
+      const want = target.channels[i], key = JSON.stringify(want);
+      if (JSON.stringify(before.channels[i]) === key){ same++; continue; }
+      try {
+        await writeChannel(want);
+        if (JSON.stringify(await readChannel(i)) !== key) throw new Error("read back different data");
+        ok++;
+      } catch(e){
+        if (!radio.connected) throw new Error(`link dropped at slot ${i+1} after ${ok} written — ` +
+                                              `reconnect and restore again to finish`);
+        bad.push(i+1); log(`group ${g+1} slot ${i+1}: ${e.message}`, "l-err");
+      }
+    }
+    if (target.groupNameRead && target.groupName !== before.groupName){
+      try { await writeRegionName(g, target.groupName); }
+      catch(e){ bad.push("name"); log(e.message, "l-err"); }
+    }
+    if (!bad.length) restoreFrom.delete(g);
+    log(`group ${g+1} restore from ${new Date(target.time).toLocaleString()} — ${ok} written and verified, ` +
+        `${same} already matched` + (bad.length ? `, NOT restored: ${bad.join(", ")}` : ""),
+        bad.length ? "l-err" : "l-rx");
+  } finally { restoring = false; renderRestoreState(); }
   await readAll();
+  return { ok, same, bad };
+}
+/* ---------- backup files ----------
+   A file is untrusted input that ends up on the radio, so each channel must
+   survive encode -> decode unchanged. That rejects missing fields, wrong
+   types and out-of-range values. One bad channel rejects the whole file. */
+function parseBackupFile(text, file){
+  let doc;
+  try { doc = JSON.parse(text); } catch(e){ throw new Error("not a valid JSON file"); }
+  if (!Array.isArray(doc?.backups) || !doc.backups.length) throw new Error("no group backups in this file");
+  const newest = new Map();
+  doc.backups.forEach((b, n) => {
+    const where = `backup ${n+1}`;
+    if (!b || b.version !== 1) throw new Error(`${where}: unknown format version`);
+    if (!Number.isInteger(b.group) || b.group < 0 || b.group > 63) throw new Error(`${where}: bad group number`);
+    if (typeof b.time !== "string" || isNaN(Date.parse(b.time))) throw new Error(`${where}: bad date`);
+    if (!Array.isArray(b.channels) || !b.channels.length || b.channels.length > 255)
+      throw new Error(`${where}: bad channel list`);
+    const channels = b.channels.map((c, i) => {
+      let got;
+      try { const w = new BitW(); encodeRfCh(c, w); got = decodeRfCh(new BitR(w.bytes())); } catch(e){}
+      if (!got || got.channel_id !== i ||
+          Object.keys(got).some(k => JSON.stringify(got[k]) !== JSON.stringify(c[k])))
+        throw new Error(`${where}: group ${b.group+1} slot ${i+1} is damaged`);
+      return got;
+    });
+    const nameOk = b.groupNameRead === true && typeof b.groupName === "string" &&
+                   b.groupName.length <= REGION_NAME_BYTES;
+    const text = v => typeof v === "string" ? v.slice(0,60) : "";
+    const out = { version:1, time:b.time, reason:text(b.reason), device:text(b.device),
+                  product:Number.isInteger(b.product) ? b.product : null,
+                  firmware:Number.isInteger(b.firmware) ? b.firmware : null, group:b.group,
+                  groupName:nameOk ? b.groupName : "", groupNameRead:nameOk, channels, file };
+    const old = newest.get(b.group);
+    if (!old || Date.parse(out.time) >= Date.parse(old.time)) newest.set(b.group, out);
+  });
+  return newest;
+}
+function loadBackupFile(text, file){
+  const found = parseBackupFile(text, file);      // throws before anything changes
+  restoreFrom.clear();
+  found.forEach((b, g) => restoreFrom.set(g, b));
+  renderRestoreState();
+  const gs = [...found.keys()].sort((a,b) => a-b);
+  log(`loaded ${file}: group ${gs.map(g => g+1).join(", ")} ready to restore — nothing written yet`, "l-rx");
+  if (gs.some(g => g >= GROUPS()))
+    log(`the file has more groups than this page shows — raise "groups" to reach them`, "l-err");
 }
 function downloadBackups(list, label){
   const blob=new Blob([JSON.stringify({ exported:new Date().toISOString(), backups:list },null,2)],
@@ -5207,6 +5308,15 @@ document.getElementById("btnRestoreGroup").onclick = () =>
   restoreRadioGroup().catch(e=>log("restore failed: "+e.message,"l-err"));
 document.getElementById("btnBackupAll").onclick = () =>
   backupAllGroups().catch(e=>log(`full backup failed, nothing saved: ${e.message}`,"l-err"));
+document.getElementById("btnLoadBackup").onclick = () => document.getElementById("fileBackup").click();
+document.getElementById("fileBackup").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";      // so the same file can be picked again
+  if (!f) return;
+  try {
+    if (f.size > 5e6) throw new Error("file is too large to be a backup");
+    loadBackupFile(await f.text(), f.name);
+  } catch(err){ log(`backup file not loaded: ${err.message}`, "l-err"); }
+};
 document.getElementById("btnExportBackups").onclick = exportRadioBackups;
 
 function setMapMode(m){

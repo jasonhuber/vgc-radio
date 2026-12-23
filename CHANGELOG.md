@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-23 — restore from a backup file
+
+- New **Load backup file** button. It checks every channel in a downloaded
+  backup, rejects the whole file if one is damaged, and offers each group for
+  Restore. Loading writes nothing.
+- Restore now writes only the slots that differ and reads each one back. It
+  used to stop at the first refused slot; now it carries on and lists the slots
+  it could not restore.
+- If a restore is cut short, the same backup stays selected until the page is
+  reloaded, so restoring again finishes the job. Before, the half-restored copy
+  became the latest backup.
+- Restore always switches to the target group first, and refuses a backup from
+  another model or with more slots than the radio has.
+- Thirteen restore tests (118 total). Not yet run against a radio.
+
 ## 2026-12-23 — Back up all groups
 
 - New **Back up all groups** button on the Radio layout panel. It reads every

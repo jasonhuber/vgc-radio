@@ -261,7 +261,7 @@ console.log("\n— full backup —");
     cut("const REGION_NAME_BYTES", "async function writeRegionName") +
     cut("function decodeStatus(", "async function getBattery") +
     cut("async function readChannel(", "async function writeChannel(") +
-    cut("/* Reads the group the radio is on now", "async function restoreRadioGroup(") + `
+    cut("/* Reads the group the radio is on now", "/* Restores only the slots") + `
     const showRaw = () => false, log = () => {}, renderLive = () => {}, covSample = () => {}, cov = {};
     const document = { getElementById: () => ({ classList:{ add(){}, remove(){} } }) };
     const GROUPS = () => 1, SLOTS = () => 4;      // deliberately too low
@@ -290,11 +290,96 @@ console.log("\n— full backup —");
     }`;
   const { full } = await import("data:text/javascript," + encodeURIComponent(code));
   const bad = await full(4);
-  eq([bad.saved, bad.downloaded, bad.home], [0, 0, 1], "a failed read saves nothing and returns to the first group");
+  eq([/^ch 0/.test(bad.err), bad.saved, bad.downloaded, bad.home], [true, 0, 0, 1], "a failed read saves nothing and returns to the first group");
   const good = await full(-1);
   eq([good.err, good.saved, good.downloaded], ["", 6, 6], "finds all 6 groups when the radio under-reports them");
   eq([good.names, good.freqs], ["G1,G2,G3,G4,G5,G6", "146,147,148,149,150,151"], "each group holds its own name and channels");
   eq([good.home, good.writes], [1, 0], "writes nothing and returns to the starting group");
+}
+
+console.log("\n— restore from a file —");
+{
+  const cut = (a, b) => { const i = html.indexOf(a); return html.slice(i, html.indexOf(b, i)); };
+  const code = src + cut("let gattChain =", "async function readAllRegionNames(") +
+    cut("function decodeStatus(", "async function getBattery") +
+    cut("async function readChannel(", "/* ---------- APRS / BSS settings panel") +
+    cut("const latestRadioBackup =", "function confirmGroupDestination(") +
+    cut("/* Reads the group the radio is on now", "function downloadBackups(") + `
+    const showRaw = () => false, log = () => {}, renderLive = () => {}, covSample = () => {}, cov = {};
+    const renderRows = () => {}, renderLayout = () => {}, readAll = async () => {};
+    const document = { getElementById: () => ({ classList:{ add(){}, remove(){} } }) };
+    const GROUPS = () => 1, SLOTS = () => 4;      // radio under-reports its groups
+    let radioBackups = [], curGroup = 2, typed = "RESTORE 3", asked = "";
+    const saveRadioBackups = () => {}, prompt = t => { asked = t; return typed; };
+    const blank = () => decodeRfCh(new BitR(new Uint8Array(25)));
+    export const ch = (i, f, more) => ({ ...blank(), channel_id:i, rx_freq:f, tx_freq:f, ...more });
+    export const load = (t, n = "b.json") => { loadBackupFile(t, n); return [...restoreFrom.keys()].join(); };
+    export const pending = () => restoreFrom.has(2);
+    export const picked = () => restoreSource(2)?.channels[0].rx_freq;
+    export async function restore(mem, { say = "RESTORE 3", refuse = -1, garble = -1, drop = -1 } = {}){
+      let region = 1; const wrote = []; typed = say; radioBackups = [];
+      devInfo = { product_id:259, soft_ver:147, channel_count:4, region_count:1 };
+      globalThis.radio = { connected:true, pending:new Map(), chWrite:{ async writeValueWithResponse(b){
+        const cmd = ((b[2] & 0x7f) << 8) | b[3];
+        const reply = (...body) => setTimeout(() => { const p = radio.pending.get(cmd);
+          radio.pending.delete(cmd); p.resolve(parseMessage(new Uint8Array([0, 2, 0x80, cmd, ...body]))); }, 0);
+        const enc = c => { const w = new BitW(); encodeRfCh(c, w); return w.bytes(); };
+        if (cmd === CMD.SET_REGION){ region = b[4]; reply(0); }
+        else if (cmd === CMD.READ_REGION_NAME) reply(0, b[4], 79, 76, 68);
+        else if (cmd === CMD.WRITE_REGION_NAME){ wrote.push("name" + (b[4]+1)); reply(0); }
+        else if (cmd === CMD.READ_RF_CH) reply(0, ...enc(mem[b[4]]));
+        else if (cmd === CMD.WRITE_RF_CH){
+          const c = decodeRfCh(new BitR(b.slice(4)));
+          if (c.channel_id === drop){ radio.connected = false; throw new Error("disconnected"); }
+          if (c.channel_id === refuse) return reply(5, c.channel_id);
+          wrote.push((region+1) + ":" + c.channel_id);
+          mem[c.channel_id] = c.channel_id === garble ? { ...c, tx_freq:c.tx_freq + 1 } : c;
+          reply(0, c.channel_id);
+        }
+      } } };
+      let r = null, err = ""; try { r = await restoreRadioGroup(); } catch(e){ err = e.message; }
+      return { r, err, wrote: wrote.join(), asked };
+    }`;
+  const M = await import("data:text/javascript," + encodeURIComponent(code));
+  const good = [M.ch(0, 146.52, { name:"SIMPLEX", tx_sub_audio:{ ctcss:100 } }), M.ch(1, 147.24, { tx_sub_audio:{ dcs:23 } }),
+                M.ch(2, 0), M.ch(3, 446)];
+  const bk = (o = {}) => ({ version:1, id:1, time:"2026-12-23T10:00:00.000Z", reason:"Full backup", device:"VR-N76",
+                            product:259, firmware:147, group:2, groupName:"NEW", groupNameRead:true, channels:good, ...o });
+  const file = (...b) => JSON.stringify({ exported:"x", backups:b });
+  const radioNow = () => [M.ch(0, 146.52, { name:"SIMPLEX", tx_sub_audio:{ ctcss:100 } }), M.ch(1, 145), M.ch(2, 144), M.ch(3, 446)];
+  const reject = t => { try { M.load(t); return "loaded"; } catch(e){ return e.message; } };
+
+  eq(M.load(file(bk({ group:0 }), bk())), "0,2", "a good file loads every group");
+  eq([reject("nope"), reject("{}"), reject(file(bk({ version:2 })))],
+     ["not a valid JSON file", "no group backups in this file", "backup 1: unknown format version"], "wrong files are rejected");
+  const dmg = c => reject(file(bk({ channels:[c, ...good.slice(1)] })));
+  const D = "backup 1: group 3 slot 1 is damaged";
+  eq([dmg(null), dmg({ ...good[0], rx_freq:"146.52" }), dmg({ ...good[0], rx_freq:5000 }), dmg({ ...good[0], tx_disable:undefined }),
+      dmg({ ...good[0], name:"ELEVEN CHARS" }), dmg({ ...good[0], channel_id:1 }), dmg({ ...good[0], tx_sub_audio:{ ctcss:5 } })],
+     Array(7).fill(D), "damaged channels are rejected");
+  eq(M.picked(), 146.52, "a rejected file leaves the loaded one in place");
+  M.load(file(bk({ time:"2026-12-23T12:00:00Z", channels:[M.ch(0, 150)] }), bk()));
+  eq(M.picked(), 150, "newest copy of a group wins");
+
+  M.load(file(bk()));
+  let t = await M.restore(radioNow(), { say:"no" });
+  eq([t.wrote, t.r, /file b\.json/.test(t.asked)], ["", null, true], "prompt names the file; declining writes nothing");
+  t = await M.restore(radioNow(), { refuse:2 });
+  eq([t.wrote, t.r], ["3:1,name3", { ok:1, same:2, bad:[3] }], "a refused slot is reported and the rest continue");
+  t = await M.restore(radioNow(), { garble:1 });
+  eq(t.r?.bad, [2], "a slot that reads back differently is reported");
+  t = await M.restore(radioNow(), { drop:1 });
+  eq([/link dropped at slot 2/.test(t.err), M.pending()], [true, true], "a dropped link keeps the backup selected");
+  const mem = radioNow();
+  t = await M.restore(mem);
+  eq([t.wrote, t.r, M.pending()], ["3:1,3:2,name3", { ok:2, same:2, bad:[] }, false], "only changed slots are written, to the right group");
+  eq(JSON.stringify(mem), JSON.stringify(good), "the group matches the file afterwards");
+  M.load(file(bk({ product:260 })));
+  t = await M.restore(radioNow());
+  eq([t.wrote, t.err], ["", "backup is from product 260, this radio is product 259"], "another model's backup is refused");
+  M.load(file(bk({ channels:[0,1,2,3,4].map(i => M.ch(i, 146)) })));
+  t = await M.restore(radioNow());
+  eq([t.wrote, t.err], ["", "backup has 5 slots but this radio has 4"], "a backup with too many slots is refused");
 }
 
 console.log(`\n${pass} passed, ${fail} failed\n`);

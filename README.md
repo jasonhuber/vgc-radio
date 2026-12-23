@@ -19,7 +19,7 @@ Live at **<https://n7wgp.com/n76/>**. Built 2026-08-23 for N7WGP.
 | [`vgc-programmer.html`](vgc-programmer.html) | **The entire front end.** Source of truth |
 | [`radio-api/`](radio-api) | PHP + SQLite API: accounts, coverage sync, AI list review |
 | [`build-library.mjs`](build-library.mjs) | Master CSV → embedded channel library + site geocoding |
-| [`test-codec.mjs`](test-codec.mjs) | 105 offline protocol assertions |
+| [`test-codec.mjs`](test-codec.mjs) | 118 offline protocol assertions |
 | `../deploy-n7wgp-all.sh` | Publishes this page to `/n76/`, plus the hub and the other tools. Lives in the parent HamRadio repo |
 | `manifest.webmanifest`, `sw.js`, `radio-icon.svg` | Installable/offline app shell |
 | `site.htaccess` | Root security and cache headers, deployed as `.htaccess` |
@@ -47,7 +47,7 @@ Live at **<https://n7wgp.com/n76/>**. Built 2026-08-23 for N7WGP.
 | Raw packet terminal (send/reassembly) | built, experimental, not yet transmitted from this version |
 | General radio settings **readout** — channel A/B, Digital Channel, dual watch, scan, every raw field | built, read-only; needs a hardware check |
 | Writing general radio settings | **not built** — see PLAN.md |
-| Full read-only backup of every group (**Back up all groups**) | built; saves in the browser and downloads JSON |
+| Full read-only backup of every group (**Back up all groups**) | built; saves in the browser and downloads JSON, which **Load backup file** can restore |
 | Automatic pre-write group backup and restore | built; every group write requires typing its destination |
 | Installable PWA and public read-only demo | built |
 | Starting/stopping the radio's scan from the app | **not decoded** — no such command is known |
@@ -95,7 +95,7 @@ connection failure. The browser delegates bonding to the OS, so the OS prompt
 ## Working on it
 
 ```bash
-node test-codec.mjs                 # 105 assertions, run before every deploy
+node test-codec.mjs                 # 118 assertions, run before every deploy
 node build-library.mjs              # summary + sanity checks, writes nothing
 node build-library.mjs --write      # regenerate the embedded library from the CSV
 ../deploy-n7wgp-all.sh              # dry run
