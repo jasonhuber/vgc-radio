@@ -5,7 +5,7 @@ radios** over Bluetooth. The front end is one self-contained HTML file plus an
 installable offline shell; the PHP/SQLite API provides invite-only accounts,
 private coverage sync and model-assisted list review.
 
-Live at **<https://n7wgp.com>**. Built 2026-08-23 for N7WGP.
+Live at **<https://n7wgp.com/n76/>**. Built 2026-08-23 for N7WGP.
 
 > **Picking this up in a new session? Read [`PLAN.md`](PLAN.md) first.** It has
 > the current state, the open questions, and the prioritised roadmap.
@@ -20,14 +20,13 @@ Live at **<https://n7wgp.com>**. Built 2026-08-23 for N7WGP.
 | [`radio-api/`](radio-api) | PHP + SQLite API: accounts, coverage sync, AI list review |
 | [`build-library.mjs`](build-library.mjs) | Master CSV → embedded channel library + site geocoding |
 | [`test-codec.mjs`](test-codec.mjs) | 94 offline protocol assertions |
-| [`deploy-n7wgp.sh`](deploy-n7wgp.sh) | Publish to n7wgp.com |
+| `../deploy-n7wgp-all.sh` | Publishes this page to `/n76/`, plus the hub and the other tools. Lives in the parent HamRadio repo |
 | `manifest.webmanifest`, `sw.js`, `radio-icon.svg` | Installable/offline app shell |
-| `site.htaccess` | Root security and cache headers, copied to `public/.htaccess` |
+| `site.htaccess` | Root security and cache headers, deployed as `.htaccess` |
 | `og.png` | Public social-preview card |
 | [`radios/`](radios) | Per-radio capacity, quirks, test status |
 | `requirements.txt` | Recreates the benlink reference install (optional) |
 | `scan.py` | BLE scan probe — blocked by macOS TCC, kept as evidence |
-| `public/` | Deploy output. **Generated — never edit** |
 
 ## What it does
 
@@ -98,8 +97,8 @@ connection failure. The browser delegates bonding to the OS, so the OS prompt
 node test-codec.mjs                 # 94 assertions, run before every deploy
 node build-library.mjs              # summary + sanity checks, writes nothing
 node build-library.mjs --write      # regenerate the embedded library from the CSV
-./deploy-n7wgp.sh                   # dry run
-./deploy-n7wgp.sh --apply           # publish the page
+../deploy-n7wgp-all.sh              # dry run
+../deploy-n7wgp-all.sh --apply      # publish the hub and every tool page
 cd radio-api && ./deploy.sh         # dry run
 cd radio-api && ./deploy.sh --apply # publish the API
 ```
@@ -109,11 +108,12 @@ on the server. It refuses to run if `config.php` still holds a placeholder
 secret, and after deploying it checks that `config.php` and the SQLite file
 answer 403.
 
-`vgc-programmer.html` is the only file to edit. `public/index.html` is built
-from it at deploy time so the published copy cannot drift, and `test-codec.mjs`
+`vgc-programmer.html` is the only file to edit. The deploy copies it to
+`/n76/index.html` so the published copy cannot drift, and `test-codec.mjs`
 extracts the protocol code straight out of the HTML for the same reason.
 
-Deploy is additive rsync (no `--delete`), dry-run by default, and verifies the
+Deploy is additive (rsync, or tar over ssh where rsync is missing; nothing is
+deleted), dry-run by default, and verifies the
 radio site plus related services afterwards. Hostinger
 credentials default to `../../jasonhuber.com/llm-api/.env` — n7wgp.com is an
 addon domain on the same account, with Cloudflare DNS in front. If that shared

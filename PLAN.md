@@ -19,7 +19,7 @@ Two deployable pieces:
 
 | Piece | Source | Deployed to |
 |---|---|---|
-| The page | `vgc-programmer.html` — one self-contained file | `n7wgp.com/` |
+| The page | `vgc-programmer.html` — one self-contained file | `n7wgp.com/n76/` |
 | The API | `radio-api/` — PHP + SQLite | `n7wgp.com/api` |
 
 The page talks to the radio over **Web Bluetooth** (BLE only — see §9) and to
@@ -38,7 +38,7 @@ read-only demo, while radio access and saved work remain behind sign-in.
 | `radio-api/config.php` | Secrets. **Gitignored.** Copy of `config.example.php` |
 | `radio-api/radio-data/` | SQLite database. **Gitignored, server-side only** |
 | `radio-api/deploy.sh` | Publishes the API |
-| `deploy-n7wgp.sh` | Publishes the page |
+| `../deploy-n7wgp-all.sh` | Publishes the page to `/n76/`, plus the hub and other tools (parent HamRadio repo) |
 | `manifest.webmanifest`, `sw.js`, `radio-icon.svg` | Installable/offline app shell |
 | `site.htaccess` | Root security/cache headers, deployed as `.htaccess` |
 | `og.png` | Social-preview image for the public landing page |
@@ -46,7 +46,6 @@ read-only demo, while radio access and saved work remain behind sign-in.
 | `test-codec.mjs` | 94 offline protocol assertions, extracted from the HTML |
 | `PROTOCOL.md` | Wire protocol: framing, every bitfield, what is guessed |
 | `radios/` | Per-radio capacity, quirks, test status |
-| `public/` | Deploy output. **Generated — never edit** |
 | `scan.py` | BLE scan probe, kept as evidence; blocked by macOS TCC |
 
 Master channel CSV lives **outside** this repo:
@@ -60,22 +59,22 @@ Master channel CSV lives **outside** this repo:
 node test-codec.mjs                 # 94 assertions — run before every deploy
 node build-library.mjs              # summary + sanity checks, writes nothing
 node build-library.mjs --write      # regenerate the embedded library from the CSV
-./deploy-n7wgp.sh                   # dry run
-./deploy-n7wgp.sh --apply           # publish the page
+../deploy-n7wgp-all.sh              # dry run
+../deploy-n7wgp-all.sh --apply      # publish the hub and every tool page
 cd radio-api && ./deploy.sh         # dry run
 cd radio-api && ./deploy.sh --apply # publish the API
 php -l radio-api/index.php          # lint the API
 ```
 
-Both deploys are additive rsync, no `--delete`, dry run by default. The API
+Both deploys are additive, never delete, and dry run by default. The API
 deploy refuses to run with a placeholder secret in `config.php`, never syncs
 `radio-data/` or any `.db`, and afterwards asserts that `config.php` and the
 SQLite file both answer **403**.
 
 ### House rules
 
-- `vgc-programmer.html` is the only front-end source file. `public/index.html`
-  is generated at deploy time; never edit it.
+- `vgc-programmer.html` is the only front-end source file. The
+  deploy copies it to `/n76/index.html`.
 - `test-codec.mjs` extracts the protocol code straight out of the HTML so it
   cannot drift. Run it before every deploy.
 - Regenerate the library with `node build-library.mjs --write` after editing

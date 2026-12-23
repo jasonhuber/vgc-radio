@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-23 — retired deploy-n7wgp.sh
+
+- Removed `deploy-n7wgp.sh`. It published this page to the site root, which has
+  been the hub since the move to `/n76/`, so running it would have overwritten
+  the hub. Use `../deploy-n7wgp-all.sh`. README and `PLAN.md` updated.
+
 ## 2026-12-23 — SET_REGION does reply (measured); group switches are now checked
 
 - Corrected `PROTOCOL.md` and `PLAN.md`, which said `SET_REGION` (60) gets no
