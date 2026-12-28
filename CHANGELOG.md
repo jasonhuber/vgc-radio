@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-28 — check the active group even when the radio reports one
+
+- Fixed: with a group count of 1, reported or typed in, the page skipped the
+  group switch. If the radio was on group 2, the "group 1" backup held group 2's
+  channels and the write went to group 2. This affected group writes, one-slot
+  writes, **Read radio** and the one-slot read.
+- Every read, backup and write now selects its group first, whatever the count
+  says. `setRegion()` also checks `curr_region` after a success reply. If the
+  group cannot be confirmed, it stops: no backup saved, nothing written.
+- A radio with no group field in its status is treated as single-bank only if it
+  answers `NOT_SUPPORTED` to `SET_REGION` and reports at most one group. Any other
+  radio without that field can no longer be read or written.
+- Backups labelled group 1 that were made while the count was 1 may hold another
+  group's channels. Check them before restoring.
+- 21 tests (139 total). Not yet run against a radio.
+
 ## 2026-12-23 — restore from a backup file
 
 - New **Load backup file** button. It checks every channel in a downloaded

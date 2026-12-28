@@ -276,7 +276,8 @@ displays it as `index + 1` to match the radio's own screen (see `PLAN.md`).
   HTCommander's docs say it gets no reply. That is wrong for this radio, and
   this file repeated it until 2026-12-23. Other models and firmware are
   untested, so use a timeout if you wait for the reply, and check
-  `curr_region` in `Status` to confirm the switch.
+  `curr_region` in `Status` to confirm the switch. The app checks it after every
+  switch, even on a success reply, and switches even when `region_count` is 1.
 - **`READ_REGION_NAME` (73)** — request body `[region:u8]`. Reply:
   `reply_status:u8, region:u8, name` — name is UTF-8, null-padded to 10
   bytes on the radio (same width as `RfCh.name`), consume whatever remains

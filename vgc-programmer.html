@@ -2025,18 +2025,21 @@ function firmwareOk(){
 
 /* SET_REGION (60): body is the 0-based group index, reply is one status byte.
    Measured on a VR-N76 (fw 147, RFCOMM) 2026-12-23; see PROTOCOL.md.
-   HTCommander documents "no reply", which may hold for other firmware, so a
-   missing or non-success reply is not final: ask the radio which group it is
-   on. Resolves only when the radio is known to be on group n -- every caller
-   goes on to read or WRITE that group, so "probably switched" is a throw. */
+   The reply is never final, success included: always ask the radio which group
+   it is on. Resolves only when the radio is known to be on group n -- every
+   caller goes on to read or WRITE that group, so "probably switched" is a throw.
+   Call it even when GROUPS() is 1: region_count has read low and the page count
+   can be overridden, so neither says which group is active.
+   A radio with one bank and no group field in its status can only prove itself
+   by answering NOT_SUPPORTED to SET_REGION. */
 const SET_REGION_TIMEOUT_MS = 1500;
 async function setRegion(n){
-  let why;
+  let why, noGroups = false;
   try {
     const m = await request(CMD.SET_REGION, buildMessage(CMD.SET_REGION, w => w.int(n,8)),
                             SET_REGION_TIMEOUT_MS);
     const st = m.r.int(8);
-    if (st === 0) return;
+    noGroups = st === 1;                       // NOT_SUPPORTED
     why = `radio answered ${REPLY_STATUS[st]||st}`;
   } catch(e){
     if (!radio.connected || !/^timeout/.test(e.message)) throw e;
@@ -2046,8 +2049,10 @@ async function setRegion(n){
   for (let i = 0; i < 3 && on !== n; i++){
     if (i) await new Promise(r => setTimeout(r, 200));
     /* can collide with the live-status poll ("already in flight") -- retry */
-    try { on = (await getHtStatus()).region ?? null; }
-    catch(e){ if (!radio.connected) throw e; }
+    try {
+      on = (await getHtStatus()).region ?? null;
+      if (on == null && noGroups && n === 0 && devInfo?.region_count <= 1) return;
+    } catch(e){ if (!radio.connected) throw e; }
   }
   if (on === n) return;
   throw new Error(`group ${n+1} not confirmed: ${why}, ` +
@@ -4300,7 +4305,7 @@ async function readGroupBackup(g, reason, slots, onSlot){
            group:g, groupName:name, groupNameRead, channels };
 }
 async function captureRadioGroup(g, reason="Before write"){
-  if (GROUPS()>1) await setRegion(g);
+  await setRegion(g);
   log(`backing up radio group ${g+1} before writing…`);
   const b=await readGroupBackup(g, reason, SLOTS());
   radioBackups.push(b); saveRadioBackups();
@@ -4479,12 +4484,10 @@ async function readAll(){
   let relinked = false, linkLost = false;
 
   for (let g = 0; g < groups; g++){
-    if (groups > 1){
-      try { await setRegion(g); }
-      catch(e){
-        log(`cannot switch to group ${g+1} (${e.message}) — read stopped`, "l-err");
-        break;
-      }
+    try { await setRegion(g); }
+    catch(e){
+      log(`cannot switch to group ${g+1} (${e.message}) — read stopped`, "l-err");
+      break;
     }
     const slots = new Map();
     log(`reading group ${g+1} — ${count} slots…`);
@@ -4500,11 +4503,9 @@ async function readAll(){
           log(`group ${g+1} slot ${i+1}: ${e.message}`, "l-err");
           if (relinked || !(await resumeLink())){ linkLost = true; break; }
           relinked = true;
-          if (groups > 1){
-            /* wrong group here would file its channels under group g */
-            try { await setRegion(g); }
-            catch(e2){ log(e2.message, "l-err"); linkLost = true; break; }
-          }
+          /* wrong group here would file its channels under group g */
+          try { await setRegion(g); }
+          catch(e2){ log(e2.message, "l-err"); linkLost = true; break; }
           i--; continue;
         }
         if (!/NOT_SUPPORTED|INVALID_PARAMETER/.test(e.message))
@@ -4572,11 +4573,9 @@ async function writeGroup(g, { confirmFirst = true, skipBackup = false, clearRes
               return {ok:0,bad:0,aborted:`backup failed: ${e.message}`}; }
   }
 
-  if (GROUPS() > 1){
-    try { await setRegion(g); log(`switched to radio group ${g+1}`); }
-    catch(e){ log(`could not switch to group ${g+1}: ${e.message}`, "l-err");
-              return { ok:0, bad:0, aborted:`group switch failed: ${e.message}` }; }
-  }
+  try { await setRegion(g); log(`radio is on group ${g+1}`); }
+  catch(e){ log(`could not switch to group ${g+1}: ${e.message}`, "l-err");
+            return { ok:0, bad:0, aborted:`group switch failed: ${e.message}` }; }
 
   const prog = document.getElementById("prog");
   prog.classList.remove("hidden"); prog.max = work.length; prog.value = 0;
@@ -5147,7 +5146,7 @@ document.getElementById("btnWriteOne").onclick = async () => {
              `The group will be backed up first. Type ${token} to continue:`) !== token) return;
   try {
     await captureRadioGroup(curGroup, "Before one-slot write");
-    if (GROUPS()>1) await setRegion(curGroup);
+    await setRegion(curGroup);
     await writeChannel(toRadio(c));
     log(`wrote group ${curGroup+1} slot ${slot+1}`, "l-rx");
     const group = onRadio.get(curGroup) || new Map();
@@ -5161,7 +5160,7 @@ document.getElementById("btnReadOne").onclick = async () => {
     log(`radio slot must be 0–${SLOTS()-1} for this radio`, "l-err"); return;
   }
   try {
-    if (GROUPS()>1) await setRegion(curGroup);
+    await setRegion(curGroup);
     const group = onRadio.get(curGroup) || new Map();
     group.set(id, await readChannel(id)); onRadio.set(curGroup, group);
     renderRows(); log(`read group ${curGroup+1} slot ${id+1} from radio`, "l-rx");

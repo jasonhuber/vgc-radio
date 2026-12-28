@@ -254,6 +254,89 @@ console.log("\n— group switching —");
   eq(await fw(null, false), [0, 1, no], "device info never read -> asks");
 }
 
+console.log("\n— group count too low —");
+{
+  /* The page thinks there is one group. Each group's channels sit on their own
+     frequency (146 + group), so a mislabeled backup shows. mode: ok | refuse |
+     ack-stuck | no-status | single | single-refused | refuse-second */
+  const cut = (a, b) => {
+    const i = html.indexOf(a), j = html.indexOf(b, i);
+    if (i < 0 || j < 0) throw new Error(`could not locate ${a}`);
+    return html.slice(i, j);
+  };
+  const code = src + cut("let gattChain =", "async function writeRegionName") +
+    cut("function decodeStatus(", "async function getBattery") +
+    cut("async function readChannel(", "/* ---------- APRS / BSS settings panel") +
+    cut("/* Reads the group the radio is on now", "/* Read-only full backup.") +
+    cut("async function readAll(", "/* ====") +
+    cut('document.getElementById("btnWriteOne").onclick', 'document.getElementById("btnExport")') + `
+    const showRaw = () => false, log = () => {}, renderLive = () => {}, covSample = () => {};
+    const renderRows = () => {}, renderLayout = () => {}, saveRadioBackups = () => {};
+    const prompt = () => "WRITE 1:1", editorToChannel = () => chan;
+    const GROUPS = () => 1, SLOTS = () => 2, onRadio = new Map(), curGroup = 0;
+    const groupSlots = () => [1, null], libById = () => chan, toRadio = c => c;
+    let radioBackups = [], chan;
+    export async function trial(how, mode, start, count = 1){
+      let region = start, sets = 0; const wrote = [];
+      radioBackups = []; onRadio.clear(); chan = { ...decodeRfCh(new BitR(new Uint8Array(25))), rx_freq:440, tx_freq:440 };
+      devInfo = { product_id:259, soft_ver:147, channel_count:2, region_count:count };
+      globalThis.radio = { connected:true, pending:new Map(), chWrite:{ async writeValueWithResponse(b){
+        const cmd = ((b[2] & 0x7f) << 8) | b[3];
+        const reply = (...body) => setTimeout(() => { const p = radio.pending.get(cmd); if (!p) return;
+          radio.pending.delete(cmd); p.resolve(parseMessage(new Uint8Array([0, 2, 0x80, cmd, ...body]))); }, 0);
+        if (cmd === CMD.SET_REGION){
+          sets++;
+          if (mode === "single") return reply(1);
+          if (mode === "refuse" || mode === "single-refused") return reply(5);
+          if (mode === "refuse-second" && sets > 1){ region = 1; return reply(5); }
+          if (mode !== "ack-stuck") region = b[4];
+          reply(0);
+        }
+        else if (cmd === CMD.GET_HT_STATUS){
+          if (/^single|no-status/.test(mode)) reply(0, 0x84, 0x01);
+          else reply(0, 0x84, 0x01, region >> 2, (region & 3) << 6);
+        }
+        else if (cmd === CMD.READ_REGION_NAME) reply(0, b[4], 71);
+        else if (cmd === CMD.READ_RF_CH){
+          const w = new BitW(); encodeRfCh({ ...chan, channel_id:b[4], rx_freq:146 + region, tx_freq:146 + region }, w);
+          reply(0, ...w.bytes());
+        }
+        else if (cmd === CMD.WRITE_RF_CH){ wrote.push(region + 1); reply(0, b[4]); }
+      } } };
+      let why = "";
+      if (how === "one") await document.getElementById("btnWriteOne").onclick();
+      else if (how === "read") await readAll();
+      else if (how === "readOne") await document.getElementById("btnReadOne").onclick();
+      else why = (await writeGroup(0, { confirmFirst:false, skipBackup:how === "skip", clearRest:false })).aborted || "";
+      return { out:[wrote.join(), radioBackups.map(b => (b.group+1) + "@" + b.channels[0].rx_freq).join()], why,
+               read:onRadio.get(0)?.get(0)?.rx_freq ?? null };
+    }`;
+  const els = {};
+  globalThis.document = { getElementById: id => els[id] ||= { value:"0", classList:{ add(){}, remove(){} } } };
+  const { trial } = await import("data:text/javascript," + encodeURIComponent(code));
+  const out = async (...a) => (await trial(...a)).out;
+  eq(await out("group", "ok", 1), ["1", "1@146"], "wrong group active -> switched before the backup and the write");
+  eq(await out("skip", "ok", 1), ["1", ""], "same without a backup");
+  eq(await out("one", "ok", 1), ["1", "1@146"], "one-slot write switches first");
+  eq(await out("group", "ok", 0), ["1", "1@146"], "already on the right group -> backed up and written");
+  for (const [mode, label] of [["refuse", "refused switch"], ["ack-stuck", "success reply but status unchanged"],
+                               ["no-status", "success reply but status has no group"]]){
+    eq(await out("group", mode, 1), ["", ""], `${label} -> no backup, no write`);
+    eq(await out("skip", mode, 1), ["", ""], `${label}, backup skipped -> no write`);
+    eq(await out("one", mode, 1), ["", ""], `${label}, one slot -> no backup, no write`);
+  }
+  eq((await trial("skip", "ack-stuck", 1)).why,
+     "group switch failed: group 1 not confirmed: radio answered SUCCESS, still on group 2", "the error names the active group");
+  eq(await out("group", "refuse-second", 1), ["", "1@146"], "group moves after the backup -> backup kept, no write");
+  eq(await out("group", "single", 0), ["1", "1@146"], "single bank (SET_REGION not supported) still backs up and writes");
+  eq(await out("group", "single", 0, 6), ["", ""], "not supported but the radio reports 6 groups -> no write");
+  eq(await out("group", "single-refused", 0), ["", ""], "count of 1 alone does not prove a single bank");
+  const rd = async (...a) => (await trial(...a)).read;
+  eq([await rd("read", "ok", 1), await rd("readOne", "ok", 1)], [146, 146], "reads switch to group 1 first");
+  eq([await rd("read", "refuse", 1), await rd("readOne", "refuse", 1)], [null, null], "reads store nothing from the wrong group");
+  eq(await rd("read", "single", 0), 146, "single bank still reads");
+}
+
 console.log("\n— full backup —");
 {
   const cut = (a, b) => { const i = html.indexOf(a); return html.slice(i, html.indexOf(b, i)); };
@@ -325,6 +408,7 @@ console.log("\n— restore from a file —");
           radio.pending.delete(cmd); p.resolve(parseMessage(new Uint8Array([0, 2, 0x80, cmd, ...body]))); }, 0);
         const enc = c => { const w = new BitW(); encodeRfCh(c, w); return w.bytes(); };
         if (cmd === CMD.SET_REGION){ region = b[4]; reply(0); }
+        else if (cmd === CMD.GET_HT_STATUS) reply(0, 0x84, 0x01, region >> 2, (region & 3) << 6);
         else if (cmd === CMD.READ_REGION_NAME) reply(0, b[4], 79, 76, 68);
         else if (cmd === CMD.WRITE_REGION_NAME){ wrote.push("name" + (b[4]+1)); reply(0); }
         else if (cmd === CMD.READ_RF_CH) reply(0, ...enc(mem[b[4]]));
